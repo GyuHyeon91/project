@@ -1,0 +1,30 @@
+{
+  "realtimeStationArrival": {
+    "http_status": 200,
+    "top_keys": [
+      "status",
+      "code",
+      "message",
+      "link",
+      "developerMessage",
+      "total"
+    ],
+    "code": "ERROR-338",
+    "message": "해당 인증키로는 실시간 서비스를 사용할 수 없습니다.",
+    "rows": 0
+  },
+  "realtimePosition": {
+    "http_status": 200,
+    "top_keys": [
+      "status",
+      "code",
+      "message",
+      "link",
+      "developerMessage",
+      "total"
+    ],
+    "code": "ERROR-338",
+    "message": "해당 인증키로는 실시간 서비스를 사용할 수 없습니다.",
+    "rows": 0
+  }
+}

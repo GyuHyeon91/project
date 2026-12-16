@@ -31,7 +31,11 @@ def load_env() -> None:
             name, value = line.split("=", 1)
             name = name.strip()
             value = value.strip().strip('"').strip("'")
-            if name and (name not in os.environ or not os.environ.get(name)):
+            # 파일에 값이 있으면 우선합니다. 서버를 켜둔 채 .env를 고쳐도
+            # 새 키가 바로 반영되게 하기 위한 것입니다 (빈 값은 기존 값을 지우지 않음).
+            if name and value:
+                os.environ[name] = value
+            elif name and name not in os.environ:
                 os.environ[name] = value
         return
 
