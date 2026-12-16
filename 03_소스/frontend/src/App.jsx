@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import MetroMap3D from "./MetroMap3D.jsx";
+import SubwayLeafletMap from "./SubwayLeafletMap.jsx";
 
 function loadJson(url, options) {
   return fetch(url, options).then(async (r) => {
@@ -24,6 +26,11 @@ export default function App() {
   const [destLng, setDestLng] = useState("");
   const [deadline, setDeadline] = useState("");
   const [disrupted, setDisrupted] = useState("");
+  const [includeModes, setIncludeModes] = useState(true);
+  const [originQuery, setOriginQuery] = useState("");
+  const [destQuery, setDestQuery] = useState("");
+  const [placeResults, setPlaceResults] = useState({ origin: [], dest: [] });
+  const [placeMsg, setPlaceMsg] = useState({});
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -34,6 +41,7 @@ export default function App() {
   const [mapData, setMapData] = useState(null);
   const [selectedStation, setSelectedStation] = useState("");
   const [mapMode, setMapMode] = useState("center");
+  const [mapStyle, setMapStyle] = useState("3d");
   const [trainPositions, setTrainPositions] = useState([]);
   const [trainMessage, setTrainMessage] = useState("");
 
@@ -90,6 +98,55 @@ export default function App() {
     );
   }
 
+  function nearestStation(latRaw, lngRaw) {
+    const lat = Number(latRaw);
+    const lng = Number(lngRaw);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return "";
+    let best = "";
+    let bestDist = Infinity;
+    Object.values(stationDetails).forEach((s) => {
+      const d = (s.lat - lat) ** 2 + (s.lng - lng) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        best = s.name;
+      }
+    });
+    return best;
+  }
+
+  async function searchPlace(target) {
+    const query = target === "origin" ? originQuery : destQuery;
+    if (!query.trim()) return;
+    try {
+      const data = await loadJson(`/api/places/search?query=${encodeURIComponent(query)}`);
+      if (!data.enabled) {
+        setPlaceMsg((m) => ({ ...m, [target]: data.message || "장소 검색이 설정되지 않았습니다." }));
+        setPlaceResults((r) => ({ ...r, [target]: [] }));
+        return;
+      }
+      setPlaceResults((r) => ({ ...r, [target]: data.places || [] }));
+      setPlaceMsg((m) => ({ ...m, [target]: (data.places || []).length ? "" : "검색 결과가 없습니다." }));
+    } catch (e) {
+      setPlaceMsg((m) => ({ ...m, [target]: e.message }));
+    }
+  }
+
+  function applyPlace(target, place) {
+    const nearest = nearestStation(place.lat, place.lng);
+    if (target === "origin") {
+      setOriginLat(String(place.lat));
+      setOriginLng(String(place.lng));
+      setOriginQuery(place.label);
+      if (nearest) setOriginStation(nearest);
+    } else {
+      setDestLat(String(place.lat));
+      setDestLng(String(place.lng));
+      setDestQuery(place.label);
+      if (nearest) setDestinationStation(nearest);
+    }
+    setPlaceResults((r) => ({ ...r, [target]: [] }));
+  }
+
   async function search() {
     setError("");
     setLoading(true);
@@ -100,13 +157,16 @@ export default function App() {
       origin: {
         lat: originLat === "" ? undefined : Number(originLat),
         lng: originLng === "" ? undefined : Number(originLng),
+        label: originQuery || undefined,
       },
       destination: {
         lat: destLat === "" ? undefined : Number(destLat),
         lng: destLng === "" ? undefined : Number(destLng),
+        label: destQuery || undefined,
       },
       deadline: deadline || undefined,
       disrupted_stations: disrupted.split(",").map((s) => s.trim()).filter(Boolean),
+      include_walk_taxi: includeModes,
     };
     try {
       const data = await loadJson("/api/routes/recommend", {
@@ -234,6 +294,39 @@ export default function App() {
 
               <div className="grid2">
                 <label>
+                  출발지 주소·장소 검색
+                  <div className="fav-row">
+                    <input value={originQuery} onChange={(e) => setOriginQuery(e.target.value)} placeholder="예: 강남역, 서울특별시 강남구 ..." />
+                    <button type="button" className="secondary" onClick={() => searchPlace("origin")}>검색</button>
+                  </div>
+                </label>
+                <label>
+                  도착지 주소·장소 검색
+                  <div className="fav-row">
+                    <input value={destQuery} onChange={(e) => setDestQuery(e.target.value)} placeholder="예: 홍대입구역, 마포구 ..." />
+                    <button type="button" className="secondary" onClick={() => searchPlace("dest")}>검색</button>
+                  </div>
+                </label>
+              </div>
+              {["origin", "dest"].map((target) => (
+                <div key={target}>
+                  {placeMsg[target] && <p className="note">{placeMsg[target]}</p>}
+                  {(placeResults[target] || []).map((p, i) => (
+                    <button key={i} type="button" className="place-result" onClick={() => applyPlace(target, p)}>
+                      <strong>{p.label}</strong>
+                      <span>{p.address || ""}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {(nearestStation(originLat, originLng) || nearestStation(destLat, destLng)) && (
+                <p className="note">
+                  가장 가까운 역: 출발 {nearestStation(originLat, originLng) || "-"} · 도착 {nearestStation(destLat, destLng) || "-"}
+                </p>
+              )}
+
+              <div className="grid2">
+                <label>
                   출발 좌표 (위도)
                   <input value={originLat} onChange={(e) => setOriginLat(e.target.value)} placeholder="37.5665" />
                 </label>
@@ -264,6 +357,11 @@ export default function App() {
                   <input value={disrupted} onChange={(e) => setDisrupted(e.target.value)} placeholder="예: 사당,교대" />
                 </label>
               </div>
+
+              <label className="checkline">
+                <input type="checkbox" checked={includeModes} onChange={(e) => setIncludeModes(e.target.checked)} />
+                도보·택시 대안 포함 (좌표를 넣었을 때, 택시는 추정치)
+              </label>
 
               <button type="button" className="primary" onClick={search} disabled={loading}>
                 {loading ? "찾는 중..." : "우회 경로 찾기"}
@@ -316,7 +414,7 @@ export default function App() {
                           <th>소요</th>
                           <th>환승</th>
                           <th>도보</th>
-                          <th>혼잡도</th>
+                          <th>혼잡도</th><th>요금</th>
                           <th>교통</th>
                           <th>차질 포함</th>
                         </tr>
@@ -331,6 +429,7 @@ export default function App() {
                             <td>{r.transfers}회</td>
                             <td>{r.walk_min}분</td>
                             <td>{r.congestion_label || "정보 없음"}</td>
+                            <td>{r.fare_krw || r.fare ? `${(r.fare_krw || r.fare).toLocaleString()}원` : "-"}</td>
                             <td>{r.traffic_label || "-"}</td>
                             <td>{r.includes_disrupted ? "예" : "아니오"}</td>
                           </tr>
@@ -351,7 +450,7 @@ export default function App() {
                       {(r.segments || []).map((seg, i) => (
                         <p key={i} className="segment">
                           <span className="line-badge" style={{ background: seg.line?.includes("2") ? "#00a84d" : "#2563eb" }}>
-                            {seg.line}
+                            {seg.line || seg.mode}
                           </span>{" "}
                           {seg.from} → {seg.to} ({(seg.stations || []).join(" → ")})
                         </p>
@@ -420,6 +519,15 @@ export default function App() {
               역을 클릭하면 출발역/도착역으로 지정할 수 있습니다. 경로를 찾으면 추천 경로가 굵게 표시됩니다.
             </p>
             <div className="map-controls">
+              <button type="button" className={mapStyle === "3d" ? "secondary active-btn" : "secondary"} onClick={() => setMapStyle("3d")}>
+                3D 지도
+              </button>
+              <button type="button" className={mapStyle === "leaflet" ? "secondary active-btn" : "secondary"} onClick={() => setMapStyle("leaflet")}>
+                지도+노선
+              </button>
+              <button type="button" className={mapStyle === "2d" ? "secondary active-btn" : "secondary"} onClick={() => setMapStyle("2d")}>
+                2D 노선도
+              </button>
               <button type="button" className={mapMode === "center" ? "secondary active-btn" : "secondary"} onClick={() => setMapMode("center")}>
                 서울 중심
               </button>
@@ -434,7 +542,11 @@ export default function App() {
                     const data = await loadJson("/api/realtime/positions?lines=1,2,3,4,5,6,7,8,9");
                     if (data.enabled) {
                       setTrainPositions(data.positions || []);
-                      setTrainMessage(`열차 ${data.positions?.length || 0}대 위치를 불러왔습니다.`);
+                      setTrainMessage(
+                        data.errors?.length
+                          ? `${data.positions?.length || 0}대 조회됨 · 일부 오류: ${data.errors[0]}`
+                          : `열차 ${data.positions?.length || 0}대 위치를 불러왔습니다.`
+                      );
                     } else {
                       setTrainPositions([]);
                       setTrainMessage(data.message || "열차 위치를 불러올 수 없습니다.");
@@ -449,15 +561,35 @@ export default function App() {
             </div>
             {trainMessage && <p className="note">{trainMessage}</p>}
             {mapData ? (
-              <MetroMap
-                data={mapData}
-                routeStations={routeStations}
-                details={stationDetails}
-                selected={selectedStation}
-                onSelect={setSelectedStation}
-                mode={mapMode}
-                trains={trainPositions}
-              />
+              mapStyle === "3d" ? (
+                <MetroMap3D
+                  data={mapData}
+                  routeStations={routeStations}
+                  selected={selectedStation}
+                  onSelect={setSelectedStation}
+                  mode={mapMode}
+                  trains={trainPositions}
+                />
+              ) : mapStyle === "leaflet" ? (
+                <SubwayLeafletMap
+                  data={mapData}
+                  routeStations={routeStations}
+                  selected={selectedStation}
+                  onSelect={setSelectedStation}
+                  mode={mapMode}
+                  trains={trainPositions}
+                />
+              ) : (
+                <MetroMap
+                  data={mapData}
+                  routeStations={routeStations}
+                  details={stationDetails}
+                  selected={selectedStation}
+                  onSelect={setSelectedStation}
+                  mode={mapMode}
+                  trains={trainPositions}
+                />
+              )
             ) : (
               <p>지도 데이터를 불러오는 중...</p>
             )}
@@ -639,6 +771,27 @@ function MetroMap({ data, routeStations, details, selected, onSelect, mode = "ce
             >
               <title>{s.name}</title>
             </circle>
+          );
+        })}
+        {stations.map((s) => {
+          const isTransfer = (s.lines || []).length > 1;
+          const isSelected = selected === s.name;
+          const inRoute = (routeStations || []).includes(s.name);
+          if (!isTransfer && !isSelected && !inRoute) return null;
+          const p = project(s.name);
+          if (!p) return null;
+          return (
+            <text
+              key={`label-${s.name}`}
+              x={p[0] + 8}
+              y={p[1] - 8}
+              fontSize="11"
+              fontWeight="700"
+              fill="#1e293b"
+              style={{ pointerEvents: "none" }}
+            >
+              {s.name}
+            </text>
           );
         })}
       </svg>

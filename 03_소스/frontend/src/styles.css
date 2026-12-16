@@ -119,6 +119,17 @@ button {
   font-weight: 600;
 }
 
+.checkline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.checkline input {
+  width: auto;
+}
+
 .error.box {
   color: #991b1b;
   background: #fee2e2;
@@ -259,6 +270,48 @@ tr.recommended {
   outline: 2px solid #2563eb;
 }
 
+.map3d-wrap {
+  height: 560px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0b1220;
+  border: 1px solid #1e3a5f;
+}
+
+.map3d-wrap canvas {
+  display: block;
+}
+
+.leaflet-map {
+  height: 560px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  z-index: 0;
+}
+
+.station-label {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e293b;
+  padding: 1px 5px;
+}
+
+.station-label::before {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .map3d-wrap,
+  .leaflet-map {
+    height: 420px;
+  }
+}
+
 .metro-map {
   width: 100%;
   height: auto;
@@ -277,6 +330,26 @@ tr.recommended {
 
 .selected-station .secondary {
   margin-bottom: 0;
+}
+
+.place-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+}
+
+.place-result span {
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .json-box {

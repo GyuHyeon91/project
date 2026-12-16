@@ -175,6 +175,132 @@ class TMAPClient(BaseClient):
         return routes
 
 
+class TMAPDrivingClient(BaseClient):
+    """TMAP 자동차 경로안내 (택시 예상 시간/요금).
+
+    POST https://apis.openapi.sk.com/tmap/routes?version=1
+    totalValue=2 로 총 거리/시간/택시 예상요금만 받습니다.
+    자동차 경로안내 상품은 대중교통 상품과 별도로 신청이 필요할 수 있습니다.
+    """
+
+    BASE = "https://apis.openapi.sk.com/tmap/routes"
+
+    def __init__(self, app_key: str = "", transport=None):
+        super().__init__(transport)
+        self.app_key = app_key or config.get("TMAP_APP_KEY")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.app_key)
+
+    def get_taxi_estimate(self, sx: float, sy: float, ex: float, ey: float) -> dict:
+        if not self.enabled:
+            raise ClientError("TMAP 앱 키가 없습니다. .env의 TMAP_APP_KEY를 확인하세요.")
+        body = json.dumps({
+            "startX": sx, "startY": sy, "endX": ex, "endY": ey,
+            "reqCoordType": "WGS84GEO", "resCoordType": "WGS84GEO",
+            "searchOption": 0, "totalValue": 2,
+        }).encode("utf-8")
+        data = self._request_json(
+            "POST", self.BASE + "?version=1",
+            headers={"appKey": self.app_key, "Accept": "application/json", "Content-Type": "application/json"},
+            body=body,
+        )
+        found: dict = {}
+
+        def walk(obj):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k in ("totalDistance", "totalTime", "taxiFare", "totalFare") and k not in found:
+                        found[k] = v
+                    walk(v)
+            elif isinstance(obj, list):
+                for v in obj:
+                    walk(v)
+
+        walk(data)
+        if "totalTime" not in found:
+            raise ClientError(f"TMAP 자동차 경로 응답에서 시간 정보를 찾지 못했습니다: {list(data.keys())}")
+        return {
+            "source": "tmap_driving",
+            "total_time_min": round((found.get("totalTime") or 0) / 60),
+            "score_min": round((found.get("totalTime") or 0) / 60),
+            "transfers": 0,
+            "walk_min": 0,
+            "fare_krw": found.get("taxiFare") or found.get("totalFare"),
+            "distance_km": round((found.get("totalDistance") or 0) / 1000, 2),
+            "stations": [],
+            "lines": [],
+            "modes": ["TAXI"],
+            "segments": [{"mode": "TAXI", "line": "택시", "from": "출발지", "to": "목적지", "stations": []}],
+            "note": "TMAP 자동차 경로 기준 택시 예상치입니다.",
+        }
+
+
+class KakaoLocalClient(BaseClient):
+    """카카오 로컬 API: 키워드 장소 검색 + 주소 검색.
+
+    GET https://dapi.kakao.com/v2/local/search/keyword.json?query=...
+    GET https://dapi.kakao.com/v2/local/search/address.json?query=...
+    헤더: Authorization: KakaoAK {REST API 키}
+    """
+
+    KEYWORD_URL = "https://dapi.kakao.com/v2/local/search/keyword.json"
+    ADDRESS_URL = "https://dapi.kakao.com/v2/local/search/address.json"
+
+    def __init__(self, api_key: str = "", transport=None):
+        super().__init__(transport)
+        self.api_key = api_key or config.get("KAKAO_REST_API_KEY")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.api_key)
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"KakaoAK {self.api_key}"}
+
+    def search_keyword(self, query: str) -> list[dict]:
+        if not self.enabled:
+            raise ClientError("카카오 REST API 키가 없습니다. .env의 KAKAO_REST_API_KEY를 확인하세요.")
+        url = self.KEYWORD_URL + "?" + urllib.parse.urlencode({"query": query, "size": 10})
+        data = self._request_json("GET", url, headers=self._headers())
+        places = []
+        for doc in data.get("documents") or []:
+            places.append({
+                "label": doc.get("place_name"),
+                "address": doc.get("road_address_name") or doc.get("address_name"),
+                "lat": float(doc["y"]) if doc.get("y") else None,
+                "lng": float(doc["x"]) if doc.get("x") else None,
+                "source": "kakao_keyword",
+            })
+        return [p for p in places if p["lat"] is not None and p["lng"] is not None]
+
+    def search_address(self, query: str) -> list[dict]:
+        if not self.enabled:
+            raise ClientError("카카오 REST API 키가 없습니다. .env의 KAKAO_REST_API_KEY를 확인하세요.")
+        url = self.ADDRESS_URL + "?" + urllib.parse.urlencode({"query": query, "size": 10})
+        data = self._request_json("GET", url, headers=self._headers())
+        places = []
+        for doc in data.get("documents") or []:
+            road = ((doc.get("road_address") or {}).get("address_name"))
+            addr = ((doc.get("address") or {}).get("address_name"))
+            places.append({
+                "label": road or addr or query,
+                "address": road or addr,
+                "lat": float(doc["y"]) if doc.get("y") else None,
+                "lng": float(doc["x"]) if doc.get("x") else None,
+                "source": "kakao_address",
+            })
+        return [p for p in places if p["lat"] is not None and p["lng"] is not None]
+
+    def search_places(self, query: str) -> list[dict]:
+        """키워드 검색이 비면 주소 검색으로 대체합니다."""
+        results = self.search_keyword(query)
+        if results:
+            return results
+        return self.search_address(query)
+
+
 class SeoulArrivalClient(BaseClient):
     """서울 열린데이터 실시간 지하철 도착정보.
 

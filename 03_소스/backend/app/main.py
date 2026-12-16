@@ -15,7 +15,7 @@ from pydantic import BaseModel
 import time
 
 from . import config
-from .clients import ClientError, CongestionClient, SeoulArrivalClient, SeoulPositionClient
+from .clients import ClientError, CongestionClient, KakaoLocalClient, SeoulArrivalClient, SeoulPositionClient
 from .config import key_status
 from .db import add_favorite, delete_favorite, list_favorites
 from .service import _load_graph, recommend
@@ -51,6 +51,7 @@ class RecommendRequest(BaseModel):
     destination_station: Optional[str] = None
     deadline: Optional[str] = None
     disrupted_stations: list[str] = []
+    include_walk_taxi: bool = True
 
 
 @app.get("/api/health")
@@ -83,6 +84,21 @@ def stations():
 @app.get("/api/graph/mapdata")
 def graph_mapdata():
     return _load_graph().map_data()
+
+
+@app.get("/api/places/search")
+def place_search(query: str):
+    client = KakaoLocalClient()
+    if not client.enabled:
+        return {
+            "enabled": False,
+            "places": [],
+            "message": "카카오 REST API 키가 설정되지 않았습니다. .env의 KAKAO_REST_API_KEY를 확인하세요.",
+        }
+    try:
+        return {"enabled": True, "places": client.search_places(query)}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.get("/api/realtime/arrivals")
@@ -119,6 +135,13 @@ def realtime_positions(lines: str = "1,2,3,4,5,6,7,8,9"):
             positions.extend(client.get_positions(f"{num}호선"))
         except ClientError as exc:
             errors.append(str(exc))
+    if not positions and errors:
+        return {
+            "enabled": False,
+            "positions": [],
+            "errors": errors,
+            "message": errors[0],
+        }
     data = {"enabled": True, "positions": positions, "errors": errors, "fetched_at": now}
     _positions_cache.update({"at": now, "key": cache_key, "data": data})
     return data

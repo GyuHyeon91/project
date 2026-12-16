@@ -16,8 +16,10 @@ from .clients import (
     ODsayClient,
     SeoulArrivalClient,
     TMAPClient,
+    TMAPDrivingClient,
     TrafficInfoClient,
 )
+from .modes import estimate_taxi, estimate_walk
 from .explainer import LLMExplainer
 from .graph import SubwayGraph
 from .metrics import (
@@ -133,6 +135,32 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
             elif engine == "tmap":
                 warnings.append("TMAP 앱 키가 없어 경로를 조회할 수 없습니다.")
 
+    # --- 도보/택시 대안 (좌표가 있을 때) ---
+    if has_coords and request.get("include_walk_taxi", True):
+        walk_cand = estimate_walk(origin, destination)
+        if walk_cand:
+            candidates.append(walk_cand)
+            add_source("도보 대안 (거리 기반 추정)")
+        driving = clients.get("driving") or TMAPDrivingClient()
+        taxi_cand = None
+        if driving.enabled:
+            try:
+                taxi_cand = driving.get_taxi_estimate(
+                    origin["lng"], origin["lat"], destination["lng"], destination["lat"]
+                )
+                taxi_cand["segments"] = [{
+                    "mode": "TAXI", "line": "택시",
+                    "from": origin.get("label") or "출발지",
+                    "to": destination.get("label") or "목적지", "stations": [],
+                }]
+                add_source("TMAP 자동차 경로 (택시 예상)")
+            except ClientError as exc:
+                warnings.append(f"TMAP 자동차 경로 실패로 택시 추정치를 사용합니다: {exc}")
+        if taxi_cand is None:
+            taxi_cand = estimate_taxi(origin, destination, now)
+            add_source("택시 대안 (요금·거리 기반 추정)")
+        candidates.append(taxi_cand)
+
     if not candidates:
         warnings.append("조건에 맞는 대안 경로를 찾지 못했습니다. 출발지·목적지 또는 엔진 설정을 확인하세요.")
 
@@ -202,7 +230,7 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
         "deadline": deadline.isoformat() if deadline else None,
         "routes": [public_candidate(c) for c in enriched],
         "recommendation": explanation,
-        "warnings": warnings,
+        "warnings": list(dict.fromkeys(warnings)),
         "sources": sources,
         "graph_is_sample": bool(_load_graph().is_sample),
         "graph_source": _load_graph().source_label,

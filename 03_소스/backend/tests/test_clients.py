@@ -5,6 +5,7 @@ import pytest
 from app.clients import (
     ClientError,
     CongestionClient,
+    KakaoLocalClient,
     ODsayClient,
     SeoulArrivalClient,
     SeoulPositionClient,
@@ -78,6 +79,18 @@ def test_seoul_arrival_parse_and_error():
     bad_client = SeoulArrivalClient(api_key="k", transport=_json_transport(bad))
     with pytest.raises(ClientError):
         bad_client.get_arrivals("강남")
+
+
+def test_kakao_keyword_search_parse():
+    payload = {"documents": [{
+        "place_name": "강남역", "road_address_name": "서울 강남구 강남대로 396",
+        "address_name": "서울 강남구 역삼동 736-1", "x": "127.0276", "y": "37.4979",
+    }]}
+    client = KakaoLocalClient(api_key="k", transport=_json_transport(payload))
+    places = client.search_keyword("강남역")
+    assert places[0]["label"] == "강남역"
+    assert places[0]["lat"] == 37.4979
+    assert places[0]["lng"] == 127.0276
 
 
 def test_seoul_position_parse():
