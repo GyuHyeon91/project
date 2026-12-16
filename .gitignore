@@ -1,0 +1,22 @@
+# 환경변수 / 비밀 정보
+.env
+.env.*
+!.env.example
+
+# 파이썬
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# 노드
+node_modules/
+dist/
+
+# 데이터베이스 / 로그 / 임시 파일
+*.db
+*.sqlite3
+*.log
+.DS_Store
+Thumbs.db
