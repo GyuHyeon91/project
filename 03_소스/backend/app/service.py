@@ -30,6 +30,7 @@ from .metrics import (
     traffic_label_from_speed,
 )
 from .sample_graph import build_sample_graph
+from .weather import WeatherService, apply_weather_penalties, build_weather_guidance
 
 _graph_cache: SubwayGraph | None = None
 
@@ -221,9 +222,60 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
         except ClientError as exc:
             warnings.append(f"교통소통정보 조회 실패: {exc}")
 
+    # --- 날씨 변수 반영 ---
+    weather_report = None
+    if request.get("include_weather", True):
+        weather_service = clients.get("weather") or WeatherService()
+
+        def point_coords(point, station_name):
+            if point.get("lat") is not None and point.get("lng") is not None:
+                return float(point["lat"]), float(point["lng"])
+            coords = graph.coords.get(station_name or "")
+            return coords
+
+        origin_coords = point_coords(origin, origin_station)
+        dest_coords = point_coords(destination, destination_station)
+        fetched: dict[tuple[float, float], dict] = {}
+        for label, coords in (("origin", origin_coords), ("destination", dest_coords)):
+            if not coords:
+                continue
+            key = (round(coords[0], 4), round(coords[1], 4))
+            try:
+                if key not in fetched:
+                    fetched[key] = weather_service.fetch_point(coords[0], coords[1], now)
+                if label == "origin":
+                    origin_weather = fetched[key]
+                else:
+                    dest_weather = fetched[key]
+            except Exception as exc:
+                warnings.append(f"날씨 조회 실패({label}): {exc}")
+        else:
+            pass
+        try:
+            origin_weather  # noqa: B018
+        except NameError:
+            origin_weather = None
+        try:
+            dest_weather  # noqa: B018
+        except NameError:
+            dest_weather = None
+        if origin_weather or dest_weather:
+            alerts = build_weather_guidance(origin_weather, dest_weather)
+            apply_weather_penalties(candidates, origin_weather, dest_weather)
+            weather_report = {
+                "origin": origin_weather,
+                "destination": dest_weather,
+                "alerts": alerts,
+            }
+            add_source(f"날씨 ({(origin_weather or dest_weather).get('source')})")
+
     # --- 지표 계산 + 정렬 + 설명 ---
     enriched = compute_metrics(candidates, now=now, deadline=deadline, disrupted_stations=disrupted)
     explanation = explainer.explain(enriched)
+    if weather_report:
+        for alert in weather_report["alerts"]:
+            if alert["message"] not in explanation["caveats"]:
+                explanation["caveats"].append(alert["message"])
 
     return {
         "generated_at": now.isoformat(),
@@ -234,4 +286,5 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
         "sources": sources,
         "graph_is_sample": bool(_load_graph().is_sample),
         "graph_source": _load_graph().source_label,
+        "weather": weather_report,
     }

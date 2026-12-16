@@ -483,6 +483,67 @@ tr.recommended {
   background: linear-gradient(90deg, #2563eb, #38bdf8);
 }
 
+.weather-panel {
+  border: 1px solid #bfdbfe;
+  background: linear-gradient(145deg, #eff6ff, #ffffff);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 14px 0;
+}
+
+.weather-panel h3 {
+  margin: 0 0 10px;
+}
+
+.weather-points {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .weather-points {
+    grid-template-columns: 1fr;
+  }
+}
+
+.weather-point {
+  display: grid;
+  gap: 3px;
+  background: #fff;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.weather-alert {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border: 1px solid;
+}
+
+.weather-alert.level-warning {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.weather-alert.level-high {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
+.weather-alert.level-info {
+  background: #f0fdf4;
+  border-color: #22c55e;
+  color: #166534;
+}
+
 .line-chips {
   display: flex;
   flex-wrap: wrap;

@@ -1,4 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+const WEATHER_CITIES = [
+  ["서울", 37.5665, 126.978],
+  ["인천", 37.4563, 126.7052],
+  ["수원", 37.2636, 127.0286],
+  ["춘천", 37.8813, 127.7298],
+  ["대전", 36.3504, 127.3845],
+  ["대구", 35.8714, 128.6014],
+  ["부산", 35.1796, 129.0756],
+  ["울산", 35.5384, 129.3114],
+  ["광주", 35.1595, 126.8526],
+  ["전주", 35.8242, 127.1478],
+  ["제주", 33.4996, 126.5312],
+];
+
 import MetroMap3D from "./MetroMap3D.jsx";
 import SubwayLeafletMap from "./SubwayLeafletMap.jsx";
 
@@ -27,6 +41,9 @@ export default function App() {
   const [deadline, setDeadline] = useState("");
   const [disrupted, setDisrupted] = useState("");
   const [includeModes, setIncludeModes] = useState(true);
+  const [includeWeather, setIncludeWeather] = useState(true);
+  const [cityWeather, setCityWeather] = useState(null);
+  const [cityWeatherName, setCityWeatherName] = useState("");
   const [originQuery, setOriginQuery] = useState("");
   const [destQuery, setDestQuery] = useState("");
   const [placeResults, setPlaceResults] = useState({ origin: [], dest: [] });
@@ -226,6 +243,7 @@ export default function App() {
       deadline: deadline || undefined,
       disrupted_stations: disrupted.split(",").map((s) => s.trim()).filter(Boolean),
       include_walk_taxi: includeModes,
+      include_weather: includeWeather,
     };
     try {
       const data = await loadJson("/api/routes/recommend", {
@@ -535,6 +553,10 @@ export default function App() {
                 <input type="checkbox" checked={includeModes} onChange={(e) => setIncludeModes(e.target.checked)} />
                 도보·택시 대안 포함 (좌표를 넣었을 때, 택시는 추정치)
               </label>
+              <label className="checkline">
+                <input type="checkbox" checked={includeWeather} onChange={(e) => setIncludeWeather(e.target.checked)} />
+                실시간 날씨 반영 (비·눈·폭염 등 안내와 도보 패널티)
+              </label>
 
               <button type="button" className="primary" onClick={search} disabled={loading}>
                 {loading ? "찾는 중..." : "우회 경로 찾기"}
@@ -576,7 +598,36 @@ export default function App() {
                     {w}
                   </p>
                 ))}
-                {result.routes?.length > 0 ? (
+                <>
+                  {result.weather && (
+                    <div className="weather-panel">
+                      <h3>실시간 날씨</h3>
+                      <div className="weather-points">
+                        {[
+                          ["출발지", result.weather.origin],
+                          ["도착지", result.weather.destination],
+                        ].map(([label, w]) =>
+                          w ? (
+                            <div key={label} className="weather-point">
+                              <strong>{label}</strong>
+                              <span>
+                                {w.condition || "-"} · {w.temp_c ?? "-"}°C · 강수확률 {w.precip_prob_pct ?? "-"}% · 강수량{" "}
+                                {w.precip_mm ?? "-"}mm · 습도 {w.humidity_pct ?? "-"}% · 바람 {w.wind_ms ?? "-"}m/s
+                              </span>
+                              <span className="note">출처: {w.source} · 기준: {w.forecast_time || w.fetched_at || "-"}</span>
+                            </div>
+                          ) : null
+                        )}
+                      </div>
+                      {(result.weather.alerts || []).map((a, i) => (
+                        <div key={i} className={`weather-alert level-${a.level}`}>
+                          <strong>{a.title}</strong>
+                          <span>{a.message}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {result.routes?.length > 0 ? (
                   <div className="route-cards">
                     {result.routes.map((r, idx) => {
                       const maxScore = Math.max(...result.routes.map((x) => x.score_min || x.total_time_min || 1), 1);
@@ -609,6 +660,7 @@ export default function App() {
                             <span>교통 {r.traffic_label || "-"}</span>
                             <span>차질 포함 {r.includes_disrupted ? "예" : "아니오"}</span>
                             <span>점수 {score}분</span>
+                            {r.weather_penalty_min > 0 && <span>날씨 패널티 +{r.weather_penalty_min}분</span>}
                           </div>
                           <div className="score-track">
                             <span style={{ width: `${pct}%` }} />
@@ -648,6 +700,8 @@ export default function App() {
                 ) : (
                   <p>찾은 대안 경로가 없습니다.</p>
                 )}
+
+                </>
 
                 {result.recommendation && (
                   <div className="recommendation">
@@ -900,6 +954,49 @@ export default function App() {
               </button>
             </div>
             {rtCongestion && <pre className="json-box">{JSON.stringify(rtCongestion, null, 2)}</pre>}
+
+            <h3>전국 실시간 날씨</h3>
+            <div className="line-chips">
+              {WEATHER_CITIES.map(([name, lat, lng]) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={cityWeatherName === name ? "line-chip active" : "line-chip"}
+                  onClick={async () => {
+                    setCityWeatherName(name);
+                    try {
+                      setCityWeather(await loadJson(`/api/weather?lat=${lat}&lng=${lng}`));
+                    } catch (e) {
+                      setCityWeather({ error: e.message });
+                    }
+                  }}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+            {cityWeather?.weather && (
+              <div className="weather-panel">
+                <div className="weather-point">
+                  <strong>{cityWeatherName}</strong>
+                  <span>
+                    {cityWeather.weather.condition || "-"} · {cityWeather.weather.temp_c ?? "-"}°C · 강수확률{" "}
+                    {cityWeather.weather.precip_prob_pct ?? "-"}% · 강수량 {cityWeather.weather.precip_mm ?? "-"}mm · 습도{" "}
+                    {cityWeather.weather.humidity_pct ?? "-"}% · 바람 {cityWeather.weather.wind_ms ?? "-"}m/s
+                  </span>
+                  <span className="note">
+                    출처: {cityWeather.weather.source} · 기준: {cityWeather.weather.forecast_time || cityWeather.weather.fetched_at || "-"}
+                  </span>
+                </div>
+                {(cityWeather.alerts || []).map((a, i) => (
+                  <div key={i} className={`weather-alert level-${a.level}`}>
+                    <strong>{a.title}</strong>
+                    <span>{a.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {cityWeather?.error && <p className="error">{cityWeather.error}</p>}
           </section>
         )}
       </main>

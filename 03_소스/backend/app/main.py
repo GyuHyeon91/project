@@ -52,6 +52,7 @@ class RecommendRequest(BaseModel):
     deadline: Optional[str] = None
     disrupted_stations: list[str] = []
     include_walk_taxi: bool = True
+    include_weather: bool = True
 
 
 @app.get("/api/health")
@@ -127,6 +128,19 @@ def taxi_stands(lat: float, lng: float, radius: int = 2000):
         return {"enabled": True, "places": places}
     except ClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/weather")
+def weather(lat: float, lng: float):
+    from datetime import datetime
+
+    from .weather import WeatherService, build_weather_guidance
+
+    try:
+        point = WeatherService().fetch_point(lat, lng, datetime.now().astimezone())
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"weather": point, "alerts": build_weather_guidance(point, None)}
 
 
 @app.get("/api/realtime/arrivals")
