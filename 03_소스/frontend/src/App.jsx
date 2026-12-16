@@ -33,6 +33,9 @@ export default function App() {
 
   const [mapData, setMapData] = useState(null);
   const [selectedStation, setSelectedStation] = useState("");
+  const [mapMode, setMapMode] = useState("center");
+  const [trainPositions, setTrainPositions] = useState([]);
+  const [trainMessage, setTrainMessage] = useState("");
 
   const [health, setHealth] = useState(null);
   const [rtStation, setRtStation] = useState("");
@@ -182,6 +185,12 @@ export default function App() {
           전철이 멈췄을 때, 여러 우회 대안을 시간·환승·혼잡 기준으로 비교합니다.
           {isSample ? " 현재는 샘플 네트워크입니다." : " 실제 서울 지하철 데이터입니다."}
         </p>
+        {health && (
+          <p className="data-badge">
+            연결된 데이터: {health.graph_is_sample ? "샘플 네트워크" : `실제 서울 지하철 (${health.graph_source})`} · 역{" "}
+            {health.graph_stations}개
+          </p>
+        )}
         <nav className="tabs">
           {[
             ["search", "경로 찾기"],
@@ -410,6 +419,35 @@ export default function App() {
             <p className="note">
               역을 클릭하면 출발역/도착역으로 지정할 수 있습니다. 경로를 찾으면 추천 경로가 굵게 표시됩니다.
             </p>
+            <div className="map-controls">
+              <button type="button" className={mapMode === "center" ? "secondary active-btn" : "secondary"} onClick={() => setMapMode("center")}>
+                서울 중심
+              </button>
+              <button type="button" className={mapMode === "all" ? "secondary active-btn" : "secondary"} onClick={() => setMapMode("all")}>
+                전체 수도권
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={async () => {
+                  try {
+                    const data = await loadJson("/api/realtime/positions?lines=1,2,3,4,5,6,7,8,9");
+                    if (data.enabled) {
+                      setTrainPositions(data.positions || []);
+                      setTrainMessage(`열차 ${data.positions?.length || 0}대 위치를 불러왔습니다.`);
+                    } else {
+                      setTrainPositions([]);
+                      setTrainMessage(data.message || "열차 위치를 불러올 수 없습니다.");
+                    }
+                  } catch (e) {
+                    setTrainMessage(e.message);
+                  }
+                }}
+              >
+                실시간 열차 위치 불러오기
+              </button>
+            </div>
+            {trainMessage && <p className="note">{trainMessage}</p>}
             {mapData ? (
               <MetroMap
                 data={mapData}
@@ -417,6 +455,8 @@ export default function App() {
                 details={stationDetails}
                 selected={selectedStation}
                 onSelect={setSelectedStation}
+                mode={mapMode}
+                trains={trainPositions}
               />
             ) : (
               <p>지도 데이터를 불러오는 중...</p>
@@ -489,13 +529,19 @@ export default function App() {
   );
 }
 
-function MetroMap({ data, routeStations, details, selected, onSelect }) {
-  const stations = data.stations || [];
+function MetroMap({ data, routeStations, details, selected, onSelect, mode = "center", trains = [] }) {
+  const allStations = data.stations || [];
+  const stations = useMemo(() => {
+    if (mode !== "center") return allStations;
+    // 서울 중심 상자: 강남·홍대·왕십리·서울역 일대를 크게 보기 위한 기본 화면
+    return allStations.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3);
+  }, [allStations, mode]);
+  const visibleNames = useMemo(() => new Set(stations.map((s) => s.name)), [stations]);
   const coords = useMemo(() => {
     const byName = {};
-    stations.forEach((s) => (byName[s.name] = s));
+    allStations.forEach((s) => (byName[s.name] = s));
     return byName;
-  }, [stations]);
+  }, [allStations]);
 
   const bounds = useMemo(() => {
     if (!stations.length) return { minLng: 126.7, maxLng: 127.2, minLat: 37.4, maxLat: 37.7 };
@@ -532,6 +578,7 @@ function MetroMap({ data, routeStations, details, selected, onSelect }) {
       <svg viewBox={`0 0 ${W} ${H}`} className="metro-map" role="img" aria-label="서울 지하철 노선도">
         {(data.lines || []).map((line) =>
           (line.edges || []).map(([a, b], i) => {
+            if (!visibleNames.has(a) || !visibleNames.has(b)) return null;
             const pa = project(a);
             const pb = project(b);
             if (!pa || !pb) return null;
@@ -552,6 +599,26 @@ function MetroMap({ data, routeStations, details, selected, onSelect }) {
         {routePoints && (
           <polyline points={routePoints} fill="none" stroke="#111827" strokeWidth="6" strokeLinejoin="round" opacity="0.9" />
         )}
+        {(trains || []).map((t, i) => {
+          if (!t.station || !visibleNames.has(t.station)) return null;
+          const p = project(t.station);
+          if (!p) return null;
+          return (
+            <rect
+              key={`train-${i}`}
+              x={p[0] - 5}
+              y={p[1] - 5}
+              width="10"
+              height="10"
+              fill="#dc2626"
+              stroke="#ffffff"
+              strokeWidth="1.6"
+              transform={`rotate(45 ${p[0]} ${p[1]})`}
+            >
+              <title>{`${t.line || ""} ${t.train_no || ""} · ${t.station}`}</title>
+            </rect>
+          );
+        })}
         {stations.map((s) => {
           const p = project(s.name);
           if (!p) return null;

@@ -12,8 +12,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import time
+
 from . import config
-from .clients import ClientError, CongestionClient, SeoulArrivalClient
+from .clients import ClientError, CongestionClient, SeoulArrivalClient, SeoulPositionClient
 from .config import key_status
 from .db import add_favorite, delete_favorite, list_favorites
 from .service import _load_graph, recommend
@@ -25,6 +27,14 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def no_cache_for_frontend(request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
 
 
 class Point(BaseModel):
@@ -84,6 +94,34 @@ def realtime_arrivals(station: str):
         return {"enabled": True, "station": station, "arrivals": client.get_arrivals(station)}
     except ClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+_positions_cache: dict = {"at": 0.0, "key": "", "data": None}
+
+
+@app.get("/api/realtime/positions")
+def realtime_positions(lines: str = "1,2,3,4,5,6,7,8,9"):
+    client = SeoulPositionClient()
+    if not client.enabled:
+        return {
+            "enabled": False,
+            "positions": [],
+            "message": "서울 열린데이터 인증키가 설정되지 않았습니다. 키를 넣으면 실제 열차 위치가 표시됩니다.",
+        }
+    cache_key = lines
+    now = time.time()
+    if _positions_cache["key"] == cache_key and now - _positions_cache["at"] < 30 and _positions_cache["data"]:
+        return _positions_cache["data"]
+    positions = []
+    errors = []
+    for num in [s.strip() for s in lines.split(",") if s.strip()]:
+        try:
+            positions.extend(client.get_positions(f"{num}호선"))
+        except ClientError as exc:
+            errors.append(str(exc))
+    data = {"enabled": True, "positions": positions, "errors": errors, "fetched_at": now}
+    _positions_cache.update({"at": now, "key": cache_key, "data": data})
+    return data
 
 
 @app.get("/api/realtime/congestion")

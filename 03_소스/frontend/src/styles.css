@@ -234,6 +234,31 @@ tr.recommended {
   font-size: 12px;
 }
 
+.data-badge {
+  display: inline-block;
+  background: rgb(255 255 255 / 18%);
+  border: 1px solid rgb(255 255 255 / 40%);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.map-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.map-controls .secondary {
+  margin-bottom: 0;
+}
+
+.active-btn {
+  outline: 2px solid #2563eb;
+}
+
 .metro-map {
   width: 100%;
   height: auto;

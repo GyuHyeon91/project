@@ -7,6 +7,7 @@ from app.clients import (
     CongestionClient,
     ODsayClient,
     SeoulArrivalClient,
+    SeoulPositionClient,
     TMAPClient,
 )
 
@@ -77,6 +78,18 @@ def test_seoul_arrival_parse_and_error():
     bad_client = SeoulArrivalClient(api_key="k", transport=_json_transport(bad))
     with pytest.raises(ClientError):
         bad_client.get_arrivals("강남")
+
+
+def test_seoul_position_parse():
+    payload = {"realtimePosition": {"code": "INFO-000", "row": [
+        {"statnNm": "강남", "trainNo": "2041", "trainSttus": 0},
+        {"statnNm": "역삼", "trainNo": "2043", "trainSttus": 1},
+    ]}}
+    client = SeoulPositionClient(api_key="k", transport=_json_transport(payload))
+    positions = client.get_positions("2호선")
+    assert len(positions) == 2
+    assert positions[0]["station"] == "강남"
+    assert positions[0]["train_no"] == "2041"
 
 
 def test_congestion_parse_average():

@@ -199,6 +199,46 @@ class SeoulArrivalClient(BaseClient):
         return arrivals
 
 
+class SeoulPositionClient(BaseClient):
+    """서울 열린데이터 실시간 열차위치정보.
+
+    GET http://swopenAPI.seoul.go.kr/api/subway/{KEY}/json/realtimePosition/0/100/{호선명}
+    """
+
+    def __init__(self, api_key: str = "", transport=None):
+        super().__init__(transport)
+        self.api_key = api_key or config.get("SEOUL_SUBWAY_API_KEY")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.api_key)
+
+    def get_positions(self, line_name: str) -> list[dict]:
+        if not self.enabled:
+            raise ClientError("서울 열린데이터 인증키가 없습니다. .env의 SEOUL_SUBWAY_API_KEY를 확인하세요.")
+        encoded = urllib.parse.quote(line_name)
+        url = (
+            "http://swopenAPI.seoul.go.kr/api/subway/"
+            f"{self.api_key}/json/realtimePosition/0/100/{encoded}"
+        )
+        data = self._request_json("GET", url)
+        payload = data.get("realtimePosition") or {}
+        code = str(payload.get("code") or "")
+        if code and code not in ("INFO-000",):
+            raise ClientError(f"서울 열린데이터 오류 {code}: {payload.get('message')}")
+        positions = []
+        for row in payload.get("row") or []:
+            positions.append({
+                "line": line_name,
+                "station": row.get("statnNm") or row.get("stationNm"),
+                "train_no": row.get("trainNo"),
+                "status": row.get("trainSttus"),
+                "direction": row.get("updnLine"),
+                "destination": row.get("lastStatnNm"),
+            })
+        return positions
+
+
 def _find_items(payload) -> list:
     """공공데이터 응답에서 items 리스트를 찾습니다 (형식 차이 흡수)."""
     if isinstance(payload, list):
