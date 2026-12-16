@@ -89,12 +89,7 @@ export default function App() {
         const byName = {};
         (data.details || []).forEach((d) => (byName[d.name] = d));
         setStationDetails(byName);
-        if ((data.stations || []).length >= 2) {
-          setOriginStation(data.stations.includes("강남") ? "강남" : data.stations[0]);
-          setDestinationStation(
-            data.stations.includes("홍대입구") ? "홍대입구" : data.stations[data.stations.length - 1]
-          );
-        }
+        // 출발역/도착역은 처음에는 선택하지 않습니다. 사용자가 직접 입력하거나 검색으로 채웁니다.
       })
       .catch(() => setError("역 목록을 불러오지 못했습니다. 백엔드 서버가 실행 중인지 확인하세요."));
     loadJson("/api/favorites")
@@ -475,11 +470,11 @@ export default function App() {
               <div className="grid2">
                 <label>
                   출발역
-                  <input list="stations-list" value={originStation} onChange={(e) => setOriginStation(e.target.value)} placeholder="예: 강남" />
+                  <input list="stations-list" value={originStation} onChange={(e) => setOriginStation(e.target.value)} placeholder="출발역을 입력하세요 (예: 강남)" />
                 </label>
                 <label>
                   도착역
-                  <input list="stations-list" value={destinationStation} onChange={(e) => setDestinationStation(e.target.value)} placeholder="예: 홍대입구" />
+                  <input list="stations-list" value={destinationStation} onChange={(e) => setDestinationStation(e.target.value)} placeholder="도착역을 입력하세요 (예: 홍대입구)" />
                 </label>
               </div>
 
