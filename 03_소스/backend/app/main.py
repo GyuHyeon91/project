@@ -101,6 +101,34 @@ def place_search(query: str):
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@app.get("/api/places/bus-stops")
+def bus_stops(lat: float, lng: float, radius: int = 2000):
+    client = KakaoLocalClient()
+    if not client.enabled:
+        return {"enabled": False, "places": [], "message": "카카오 REST API 키가 설정되지 않았습니다."}
+    try:
+        places = client.search_nearby("버스정류장", lng, lat, radius)
+        if not places:
+            places = client.search_nearby("버스", lng, lat, radius)
+        return {"enabled": True, "places": places}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/places/taxi-stands")
+def taxi_stands(lat: float, lng: float, radius: int = 2000):
+    client = KakaoLocalClient()
+    if not client.enabled:
+        return {"enabled": False, "places": [], "message": "카카오 REST API 키가 설정되지 않았습니다."}
+    try:
+        places = client.search_nearby("택시승강장", lng, lat, radius)
+        if not places:
+            places = client.search_nearby("택시", lng, lat, radius)
+        return {"enabled": True, "places": places}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 @app.get("/api/realtime/arrivals")
 def realtime_arrivals(station: str):
     client = SeoulArrivalClient()

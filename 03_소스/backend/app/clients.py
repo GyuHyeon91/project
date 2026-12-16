@@ -300,6 +300,25 @@ class KakaoLocalClient(BaseClient):
             return results
         return self.search_address(query)
 
+    def search_nearby(self, query: str, lng: float, lat: float, radius: int = 2000) -> list[dict]:
+        """중심 좌표 기준 반경 내 장소 검색 (버스정류장/택시승강장용)."""
+        if not self.enabled:
+            raise ClientError("카카오 REST API 키가 없습니다. .env의 KAKAO_REST_API_KEY를 확인하세요.")
+        params = {"query": query, "x": lng, "y": lat, "radius": int(radius), "sort": "distance", "size": 15}
+        url = self.KEYWORD_URL + "?" + urllib.parse.urlencode(params)
+        data = self._request_json("GET", url, headers=self._headers())
+        places = []
+        for doc in data.get("documents") or []:
+            places.append({
+                "label": doc.get("place_name"),
+                "address": doc.get("road_address_name") or doc.get("address_name"),
+                "lat": float(doc["y"]) if doc.get("y") else None,
+                "lng": float(doc["x"]) if doc.get("x") else None,
+                "distance": int(doc["distance"]) if str(doc.get("distance") or "").isdigit() else None,
+                "source": "kakao_keyword_nearby",
+            })
+        return [p for p in places if p["lat"] is not None and p["lng"] is not None]
+
 
 class SeoulArrivalClient(BaseClient):
     """서울 열린데이터 실시간 지하철 도착정보.

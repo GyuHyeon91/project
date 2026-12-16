@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-function makeLabelSprite(text) {
+function makeLabelSprite(text, small = false) {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
@@ -21,11 +21,11 @@ function makeLabelSprite(text) {
   const texture = new THREE.CanvasTexture(canvas);
   const material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(9, 2.25, 1);
+  sprite.scale.set(small ? 6.5 : 9, small ? 1.6 : 2.25, 1);
   return sprite;
 }
 
-export default function MetroMap3D({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [] }) {
+export default function MetroMap3D({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], variant = "full", visibleLines = null }) {
   const mountRef = useRef(null);
   const initRef = useRef(null);
   const routeCurveRef = useRef(null);
@@ -34,9 +34,14 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
 
   const stations = useMemo(() => {
     const all = data?.stations || [];
-    if (mode !== "center") return all;
-    return all.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3);
-  }, [data, mode]);
+    let list = mode === "center"
+      ? all.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3)
+      : all;
+    if (visibleLines?.length) {
+      list = list.filter((s) => (s.lines || []).some((l) => visibleLines.includes(l)));
+    }
+    return list;
+  }, [data, mode, visibleLines]);
 
   const byName = useMemo(() => {
     const map = {};
@@ -63,6 +68,21 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     };
   }, [stations, byName]);
 
+  const projectionByCoords = (lat, lng) => {
+    if (!stations.length) return null;
+    const lngs = stations.map((s) => s.lng);
+    const lats = stations.map((s) => s.lat);
+    const minLng = Math.min(...lngs);
+    const maxLng = Math.max(...lngs);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const cLng = (minLng + maxLng) / 2;
+    const cLat = (minLat + maxLat) / 2;
+    const scaleX = 120 / Math.max(maxLng - minLng, 0.001);
+    const scaleY = 78 / Math.max(maxLat - minLat, 0.001);
+    return new THREE.Vector3((lng - cLng) * scaleX, 0, -(lat - cLat) * scaleY);
+  };
+
   // 기본 씬 구축 (노선/역/라벨)
   useEffect(() => {
     const mount = mountRef.current;
@@ -79,9 +99,11 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     scene.fog = new THREE.Fog(0x0b1220, 170, 320);
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
-    camera.position.set(0, 95, 115);
+    camera.position.set(0, variant === "hero" ? 62 : 95, variant === "hero" ? 82 : 115);
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.autoRotate = variant === "hero";
+    controls.autoRotateSpeed = 0.65;
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.maxPolarAngle = Math.PI * 0.46;
@@ -123,6 +145,7 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     const unitCylinder = new THREE.CylinderGeometry(0.17, 0.17, 1, 6);
     const up = new THREE.Vector3(0, 1, 0);
     (data?.lines || []).forEach((line) => {
+      if (visibleLines?.length && !visibleLines.includes(line.name)) return;
       (line.edges || []).forEach(([a, b]) => {
         if (!visible.has(a) || !visible.has(b)) return;
         const pa = projection(a);
@@ -162,10 +185,13 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     const regularMesh = makeInstanced(regular, 0.45, 0xe2e8f0);
     const transferMesh = makeInstanced(transfers, 0.75, 0xf8fafc);
 
-    transfers.forEach((s) => {
+    stations.forEach((s) => {
+      const isTransfer = (s.lines || []).length > 1;
+      if (!showAllLabels && !isTransfer) return;
       const p = projection(s.name);
-      const label = makeLabelSprite(s.name);
-      label.position.set(p.x, 4.2, p.z);
+      if (!p) return;
+      const label = makeLabelSprite(s.name, !isTransfer);
+      label.position.set(p.x, isTransfer ? 4.2 : 2.8, p.z);
       scene.add(label);
     });
 
@@ -182,6 +208,8 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     scene.add(routeGroup);
     const trainGroup = new THREE.Group();
     scene.add(trainGroup);
+    const stopsGroup = new THREE.Group();
+    scene.add(stopsGroup);
 
     const marker = new THREE.Mesh(
       new THREE.SphereGeometry(1.15, 18, 14),
@@ -192,7 +220,7 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
 
     initRef.current = {
       scene, camera, renderer, controls,
-      regularMesh, transferMesh, routeGroup, trainGroup, marker, selectedMarker,
+      regularMesh, transferMesh, routeGroup, trainGroup, stopsGroup, marker, selectedMarker,
     };
 
     const raycaster = new THREE.Raycaster();
@@ -269,7 +297,7 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
       initRef.current = null;
       routeCurveRef.current = null;
     };
-  }, [data, mode, projection, stations, onSelect]);
+  }, [data, mode, projection, stations, onSelect, showAllLabels, variant]);
 
   // 추천 경로 하이라이트
   useEffect(() => {
@@ -321,5 +349,57 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     });
   }, [trains, projection, data, mode]);
 
-  return <div ref={mountRef} className="map3d-wrap" />;
+  // 버스정류장(파란 상자)/택시승강장(노란 다이아몬드) 마커
+  useEffect(() => {
+    const init = initRef.current;
+    if (!init || !projection) return;
+    const group = init.stopsGroup;
+    while (group.children.length) {
+      const child = group.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+      group.remove(child);
+    }
+    const busGeo = new THREE.BoxGeometry(1.4, 1.4, 1.4);
+    const busMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.7 });
+    (busStops || []).forEach((p) => {
+      if (!p.lat || !p.lng) return;
+      const pt = projectionByCoords(p.lat, p.lng);
+      if (!pt) return;
+      const mesh = new THREE.Mesh(busGeo, busMat);
+      mesh.position.set(pt.x, 1.2, pt.z);
+      mesh.name = p.label || "버스정류장";
+      group.add(mesh);
+    });
+    const taxiGeo = new THREE.OctahedronGeometry(1.1);
+    const taxiMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.9 });
+    (taxiStands || []).forEach((p) => {
+      if (!p.lat || !p.lng) return;
+      const pt = projectionByCoords(p.lat, p.lng);
+      if (!pt) return;
+      const mesh = new THREE.Mesh(taxiGeo, taxiMat);
+      mesh.position.set(pt.x, 1.4, pt.z);
+      mesh.name = p.label || "택시승강장";
+      group.add(mesh);
+    });
+  }, [busStops, taxiStands, projection, data, mode]);
+
+  const zoomBy = (factor) => {
+    const init = initRef.current;
+    if (!init) return;
+    const { camera, controls } = init;
+    const offset = camera.position.clone().sub(controls.target);
+    offset.multiplyScalar(factor);
+    camera.position.copy(controls.target).add(offset);
+    controls.update();
+  };
+
+  return (
+    <div ref={mountRef} className={variant === "hero" ? "map3d-wrap map3d-hero" : "map3d-wrap"}>
+      <div className="map-zoom-controls">
+        <button type="button" className="map-zoom-btn" onClick={() => zoomBy(0.72)} aria-label="확대">+</button>
+        <button type="button" className="map-zoom-btn" onClick={() => zoomBy(1.35)} aria-label="축소">−</button>
+      </div>
+    </div>
+  );
 }

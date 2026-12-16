@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import MetroMap3D from "./MetroMap3D.jsx";
 import SubwayLeafletMap from "./SubwayLeafletMap.jsx";
 
@@ -30,6 +30,11 @@ export default function App() {
   const [originQuery, setOriginQuery] = useState("");
   const [destQuery, setDestQuery] = useState("");
   const [placeResults, setPlaceResults] = useState({ origin: [], dest: [] });
+  const [unifiedQuery, setUnifiedQuery] = useState("");
+  const [unifiedTarget, setUnifiedTarget] = useState("origin");
+  const [unifiedPlaces, setUnifiedPlaces] = useState([]);
+  const [unifiedMsg, setUnifiedMsg] = useState("");
+  const [mapQuery, setMapQuery] = useState("");
   const [placeMsg, setPlaceMsg] = useState({});
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -42,7 +47,14 @@ export default function App() {
   const [selectedStation, setSelectedStation] = useState("");
   const [mapMode, setMapMode] = useState("center");
   const [mapStyle, setMapStyle] = useState("3d");
+  const [selectedLines, setSelectedLines] = useState(null);
+  const [showAllLabels, setShowAllLabels] = useState(true);
   const [trainPositions, setTrainPositions] = useState([]);
+  const [busStops, setBusStops] = useState([]);
+  const [taxiStands, setTaxiStands] = useState([]);
+  const [showBus, setShowBus] = useState(true);
+  const [showTaxi, setShowTaxi] = useState(true);
+  const [stopMessage, setStopMessage] = useState("");
   const [trainMessage, setTrainMessage] = useState("");
 
   const [health, setHealth] = useState(null);
@@ -77,7 +89,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (tab === "map" && !mapData) {
+    if ((tab === "map" || tab === "search") && !mapData) {
       loadJson("/api/graph/mapdata")
         .then(setMapData)
         .catch(() => setError("지도 데이터를 불러오지 못했습니다."));
@@ -112,6 +124,53 @@ export default function App() {
       }
     });
     return best;
+  }
+
+  function stationMatches(query) {
+    const q = query.trim();
+    if (!q) return [];
+    const lower = q.toLowerCase();
+    return stations
+      .filter((name) => {
+        const lines = stationDetails[name]?.lines || [];
+        return name.toLowerCase().includes(lower) || lines.some((l) => l.toLowerCase().includes(lower));
+      })
+      .slice(0, 20);
+  }
+
+  async function runUnifiedSearch() {
+    if (!unifiedQuery.trim()) return;
+    try {
+      const data = await loadJson(`/api/places/search?query=${encodeURIComponent(unifiedQuery)}`);
+      if (!data.enabled) {
+        setUnifiedPlaces([]);
+        setUnifiedMsg(data.message || "장소 검색이 설정되지 않았습니다.");
+        return;
+      }
+      setUnifiedPlaces(data.places || []);
+      setUnifiedMsg((data.places || []).length ? "" : "장소 검색 결과가 없습니다. 역 이름 검색 결과도 확인해 보세요.");
+    } catch (e) {
+      setUnifiedMsg(e.message);
+    }
+  }
+
+  function applyUnifiedStation(name) {
+    const detail = stationDetails[name];
+    if (unifiedTarget === "origin") {
+      setOriginStation(name);
+      if (detail) {
+        setOriginLat(String(detail.lat));
+        setOriginLng(String(detail.lng));
+      }
+      setOriginQuery(name);
+    } else {
+      setDestinationStation(name);
+      if (detail) {
+        setDestLat(String(detail.lat));
+        setDestLng(String(detail.lng));
+      }
+      setDestQuery(name);
+    }
   }
 
   async function searchPlace(target) {
@@ -207,6 +266,23 @@ export default function App() {
     setFavorites(data.favorites || []);
   }
 
+  async function loadStops(kind) {
+    const center = stationDetails[selectedStation] || stationDetails[originStation] || { lat: 37.4979, lng: 127.0276 };
+    const endpoint = kind === "bus" ? "bus-stops" : "taxi-stands";
+    try {
+      const data = await loadJson(`/api/places/${endpoint}?lat=${center.lat}&lng=${center.lng}&radius=2000`);
+      if (!data.enabled) {
+        setStopMessage(data.message || "주변 정보를 불러올 수 없습니다.");
+        return;
+      }
+      if (kind === "bus") setBusStops(data.places || []);
+      else setTaxiStands(data.places || []);
+      setStopMessage(`${kind === "bus" ? "버스정류장" : "택시승강장"} ${data.places?.length || 0}곳을 불러왔습니다.`);
+    } catch (e) {
+      setStopMessage(e.message);
+    }
+  }
+
   async function queryArrivals() {
     try {
       setRtArrivals(await loadJson(`/api/realtime/arrivals?station=${encodeURIComponent(rtStation)}`));
@@ -236,6 +312,30 @@ export default function App() {
     const route = (result?.routes || []).find((r) => r.id === rec) || result?.routes?.[0];
     return route?.stations || [];
   }, [result]);
+
+  const lineNames = useMemo(() => {
+    const names = [];
+    (mapData?.lines || []).forEach((l) => {
+      if (!names.includes(l.name)) names.push(l.name);
+    });
+    return names;
+  }, [mapData]);
+  const effectiveLines = selectedLines ?? lineNames;
+  const toggleLine = (name) => {
+    // 전체가 켜진 상태에서 노선을 누르면 그 노선만 표시하고, 다시 누르면 전체로 돌아갑니다.
+    if (!selectedLines) {
+      setSelectedLines([name]);
+      return;
+    }
+    const cur = new Set(selectedLines);
+    if (cur.has(name) && cur.size === 1) {
+      setSelectedLines(null);
+      return;
+    }
+    if (cur.has(name)) cur.delete(name);
+    else cur.add(name);
+    setSelectedLines(cur.size === 0 || cur.size === lineNames.length ? null : [...cur]);
+  };
 
   return (
     <div className="app">
@@ -270,7 +370,80 @@ export default function App() {
 
         {tab === "search" && (
           <>
+            <section className="hero3d-card">
+              <div className="hero3d-head">
+                <div>
+                  <h2>실시간 노선 네트워크</h2>
+                  <p>드래그해 회전하고 확대해 보세요. 경로를 찾으면 추천 경로가 3D로 강조됩니다.</p>
+                </div>
+                <span className="hero3d-badge">{isSample ? "샘플" : `실제 데이터 · 역 ${stations.length}개`}</span>
+              </div>
+              {mapData ? (
+                <MetroMap3D
+                  data={mapData}
+                  routeStations={routeStations}
+                  selected={selectedStation}
+                  onSelect={setSelectedStation}
+                  mode="center"
+                  trains={trainPositions}
+                  showAllLabels={false}
+                  busStops={showBus ? busStops : []}
+                  taxiStands={showTaxi ? taxiStands : []}
+                  variant="hero"
+                />
+              ) : (
+                <p className="note">3D 노선도를 불러오는 중...</p>
+              )}
+            </section>
+
             <section className="card">
+              <h2>통합 검색 (역 · 주소 · 장소)</h2>
+              <div className="map-controls">
+                <button type="button" className={unifiedTarget === "origin" ? "secondary active-btn" : "secondary"} onClick={() => setUnifiedTarget("origin")}>
+                  출발지로 검색
+                </button>
+                <button type="button" className={unifiedTarget === "dest" ? "secondary active-btn" : "secondary"} onClick={() => setUnifiedTarget("dest")}>
+                  도착지로 검색
+                </button>
+              </div>
+              <div className="fav-row">
+                <input
+                  value={unifiedQuery}
+                  onChange={(e) => setUnifiedQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && runUnifiedSearch()}
+                  placeholder="역 이름, 호선, 주소, 장소명 (예: 강남, 2호선, 홍대입구역)"
+                />
+                <button type="button" className="secondary" onClick={runUnifiedSearch}>
+                  검색
+                </button>
+              </div>
+              {unifiedMsg && <p className="note">{unifiedMsg}</p>}
+              <div className="search-results">
+                {stationMatches(unifiedQuery).map((name) => (
+                  <button key={name} type="button" className="search-result" onClick={() => applyUnifiedStation(name)}>
+                    <strong>{name}</strong>
+                    <span>{(stationDetails[name]?.lines || []).join(" · ")}</span>
+                  </button>
+                ))}
+                {unifiedPlaces.map((p, i) => (
+                  <button key={i} type="button" className="search-result" onClick={() => applyPlace(unifiedTarget, p)}>
+                    <span>
+                      <strong>{p.label}</strong> {p.address || ""}
+                    </span>
+                    <span>장소</span>
+                  </button>
+                ))}
+              </div>
+              <p className="note">역 이름을 클릭하면 그 역이 {unifiedTarget === "origin" ? "출발역" : "도착역"}으로 입력되고 좌표까지 연결됩니다.</p>
+            </section>
+
+            <section className="card glass-card">
+              <div className="steps">
+                <span><b>1</b> 출발</span>
+                <span><b>2</b> 도착</span>
+                <span><b>3</b> 마감</span>
+                <span><b>4</b> 대안 비교</span>
+              </div>
               <label>
                 경로 엔진
                 <select value={engine} onChange={(e) => setEngine(e.target.value)}>
@@ -404,76 +577,77 @@ export default function App() {
                   </p>
                 ))}
                 {result.routes?.length > 0 ? (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>경로</th>
-                          <th>예상 도착</th>
-                          <th>마감 여유</th>
-                          <th>소요</th>
-                          <th>환승</th>
-                          <th>도보</th>
-                          <th>혼잡도</th><th>요금</th>
-                          <th>교통</th>
-                          <th>차질 포함</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {result.routes.map((r) => (
-                          <tr key={r.id} className={r.id === result.recommendation?.recommended_id ? "recommended" : ""}>
-                            <td>{(r.lines || []).join(" → ") || r.source}</td>
-                            <td>{r.expected_arrival || "-"}</td>
-                            <td>{r.deadline_buffer_min == null ? "-" : `${r.deadline_buffer_min}분`}</td>
-                            <td>{r.total_time_min}분</td>
-                            <td>{r.transfers}회</td>
-                            <td>{r.walk_min}분</td>
-                            <td>{r.congestion_label || "정보 없음"}</td>
-                            <td>{r.fare_krw || r.fare ? `${(r.fare_krw || r.fare).toLocaleString()}원` : "-"}</td>
-                            <td>{r.traffic_label || "-"}</td>
-                            <td>{r.includes_disrupted ? "예" : "아니오"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="route-cards">
+                    {result.routes.map((r, idx) => {
+                      const maxScore = Math.max(...result.routes.map((x) => x.score_min || x.total_time_min || 1), 1);
+                      const score = r.score_min || r.total_time_min || 0;
+                      const pct = Math.max(8, Math.round((score / maxScore) * 100));
+                      const isRec = r.id === result.recommendation?.recommended_id;
+                      return (
+                        <article key={r.id} className={isRec ? "route-card recommended" : "route-card"}>
+                          <div className="route-card-top">
+                            <div>
+                              <span className="route-rank">
+                                #{idx + 1} {isRec && <span className="rec-badge">추천</span>}
+                              </span>
+                              <h3>{(r.lines || []).join(" → ") || r.source}</h3>
+                              <p className="route-summary-line">
+                                {(r.segments || []).map((s) => `${s.from}→${s.to}`).join(" · ") || (r.stations || []).slice(0, 4).join(" → ")}
+                              </p>
+                            </div>
+                            <div className="route-time">
+                              <strong>{r.total_time_min}분</strong>
+                              <span>예상 도착 {r.expected_arrival || "-"}</span>
+                            </div>
+                          </div>
+                          <div className="metric-chips">
+                            <span>마감 여유 {r.deadline_buffer_min == null ? "-" : `${r.deadline_buffer_min}분`}</span>
+                            <span>환승 {r.transfers}회</span>
+                            <span>도보 {r.walk_min}분</span>
+                            <span>혼잡도 {r.congestion_label || "정보 없음"}</span>
+                            <span>요금 {r.fare_krw || r.fare ? `${(r.fare_krw || r.fare).toLocaleString()}원` : "-"}</span>
+                            <span>교통 {r.traffic_label || "-"}</span>
+                            <span>차질 포함 {r.includes_disrupted ? "예" : "아니오"}</span>
+                            <span>점수 {score}분</span>
+                          </div>
+                          <div className="score-track">
+                            <span style={{ width: `${pct}%` }} />
+                          </div>
+                          <details>
+                            <summary>구간 상세</summary>
+                            {(r.segments || []).map((seg, i) => (
+                              <p key={i} className="segment">
+                                <span className="line-badge" style={{ background: seg.line?.includes("2") ? "#00a84d" : "#2563eb" }}>
+                                  {seg.line || seg.mode}
+                                </span>{" "}
+                                {seg.from} → {seg.to} ({(seg.stations || []).join(" → ")})
+                              </p>
+                            ))}
+                            {r.realtime_arrivals && (
+                              <div>
+                                <h4>실시간 도착 정보</h4>
+                                {Object.entries(r.realtime_arrivals).map(([station, arrs]) => (
+                                  <p key={station} className="segment">
+                                    {station}: {(arrs || []).map((a) => a.message || `${Math.round((a.arrival_sec || 0) / 60)}분`).join(", ") || "정보 없음"}
+                                  </p>
+                                ))}
+                              </div>
+                            )}
+                            {r.traffic_coverage && (
+                              <p className="note">
+                                교통정보 커버리지 {Math.round((r.traffic_coverage.coverage || 0) * 100)}% · 평균 속도{" "}
+                                {r.traffic_coverage.avg_speed_kmh ?? "-"} km/h
+                              </p>
+                            )}
+                            {r.note && <p className="note">{r.note}</p>}
+                          </details>
+                        </article>
+                      );
+                    })}
                   </div>
                 ) : (
                   <p>찾은 대안 경로가 없습니다.</p>
                 )}
-
-                <div className="route-details">
-                  {(result.routes || []).map((r) => (
-                    <details key={r.id}>
-                      <summary>
-                        {r.id}: {(r.lines || []).join(" → ")} · {r.total_time_min}분 · 환승 {r.transfers}회
-                      </summary>
-                      {(r.segments || []).map((seg, i) => (
-                        <p key={i} className="segment">
-                          <span className="line-badge" style={{ background: seg.line?.includes("2") ? "#00a84d" : "#2563eb" }}>
-                            {seg.line || seg.mode}
-                          </span>{" "}
-                          {seg.from} → {seg.to} ({(seg.stations || []).join(" → ")})
-                        </p>
-                      ))}
-                      {r.realtime_arrivals && (
-                        <div>
-                          <h4>실시간 도착 정보</h4>
-                          {Object.entries(r.realtime_arrivals).map(([station, arrs]) => (
-                            <p key={station} className="segment">
-                              {station}: {(arrs || []).map((a) => a.message || `${Math.round((a.arrival_sec || 0) / 60)}분`).join(", ") || "정보 없음"}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-                      {r.traffic_coverage && (
-                        <p className="note">
-                          교통정보 커버리지 {Math.round((r.traffic_coverage.coverage || 0) * 100)}% · 평균 속도{" "}
-                          {r.traffic_coverage.avg_speed_kmh ?? "-"} km/h
-                        </p>
-                      )}
-                    </details>
-                  ))}
-                </div>
 
                 {result.recommendation && (
                   <div className="recommendation">
@@ -528,6 +702,10 @@ export default function App() {
               <button type="button" className={mapStyle === "2d" ? "secondary active-btn" : "secondary"} onClick={() => setMapStyle("2d")}>
                 2D 노선도
               </button>
+              <label className="checkline">
+                <input type="checkbox" checked={showAllLabels} onChange={(e) => setShowAllLabels(e.target.checked)} />
+                전체 역이름
+              </label>
               <button type="button" className={mapMode === "center" ? "secondary active-btn" : "secondary"} onClick={() => setMapMode("center")}>
                 서울 중심
               </button>
@@ -558,8 +736,67 @@ export default function App() {
               >
                 실시간 열차 위치 불러오기
               </button>
+              <button type="button" className="secondary" onClick={() => loadStops("bus")}>
+                버스정류장 불러오기
+              </button>
+              <button type="button" className="secondary" onClick={() => loadStops("taxi")}>
+                택시승강장 불러오기
+              </button>
+              <label className="checkline">
+                <input type="checkbox" checked={showBus} onChange={(e) => setShowBus(e.target.checked)} />
+                버스정류장 표시
+              </label>
+              <label className="checkline">
+                <input type="checkbox" checked={showTaxi} onChange={(e) => setShowTaxi(e.target.checked)} />
+                택시승강장 표시
+              </label>
             </div>
+            {mapData && (
+              <div className="line-chips" aria-label="호선 표시 선택">
+                <button
+                  type="button"
+                  className={!selectedLines ? "line-chip active" : "line-chip"}
+                  onClick={() => setSelectedLines(null)}
+                >
+                  전체 노선
+                </button>
+                {lineNames.map((name) => {
+                  const color = (mapData.lines || []).find((l) => l.name === name)?.color || "#64748b";
+                  const active = effectiveLines.includes(name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className={active ? "line-chip active" : "line-chip"}
+                      onClick={() => toggleLine(name)}
+                    >
+                      <span className="line-dot" style={{ background: color }} />
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="fav-row" style={{ marginTop: 10 }}>
+              <input
+                value={mapQuery}
+                onChange={(e) => setMapQuery(e.target.value)}
+                placeholder="지도에서 역 검색 (이름 또는 호선)"
+              />
+            </div>
+            {mapQuery.trim() && (
+              <div className="search-results">
+                {stationMatches(mapQuery).map((name) => (
+                  <button key={name} type="button" className="search-result" onClick={() => setSelectedStation(name)}>
+                    <strong>{name}</strong>
+                    <span>{(stationDetails[name]?.lines || []).join(" · ")}</span>
+                  </button>
+                ))}
+                {stationMatches(mapQuery).length === 0 && <p className="note">일치하는 역이 없습니다.</p>}
+              </div>
+            )}
             {trainMessage && <p className="note">{trainMessage}</p>}
+            {stopMessage && <p className="note">{stopMessage}</p>}
             {mapData ? (
               mapStyle === "3d" ? (
                 <MetroMap3D
@@ -567,8 +804,11 @@ export default function App() {
                   routeStations={routeStations}
                   selected={selectedStation}
                   onSelect={setSelectedStation}
-                  mode={mapMode}
+                  mode={mapMode} visibleLines={effectiveLines}
                   trains={trainPositions}
+                  showAllLabels={showAllLabels}
+                  busStops={showBus ? busStops : []}
+                  taxiStands={showTaxi ? taxiStands : []}
                 />
               ) : mapStyle === "leaflet" ? (
                 <SubwayLeafletMap
@@ -576,8 +816,11 @@ export default function App() {
                   routeStations={routeStations}
                   selected={selectedStation}
                   onSelect={setSelectedStation}
-                  mode={mapMode}
+                  mode={mapMode} visibleLines={effectiveLines}
                   trains={trainPositions}
+                  showAllLabels={showAllLabels}
+                  busStops={showBus ? busStops : []}
+                  taxiStands={showTaxi ? taxiStands : []}
                 />
               ) : (
                 <MetroMap
@@ -586,8 +829,11 @@ export default function App() {
                   details={stationDetails}
                   selected={selectedStation}
                   onSelect={setSelectedStation}
-                  mode={mapMode}
+                  mode={mapMode} visibleLines={effectiveLines}
                   trains={trainPositions}
+                  showAllLabels={showAllLabels}
+                  busStops={showBus ? busStops : []}
+                  taxiStands={showTaxi ? taxiStands : []}
                 />
               )
             ) : (
@@ -661,13 +907,17 @@ export default function App() {
   );
 }
 
-function MetroMap({ data, routeStations, details, selected, onSelect, mode = "center", trains = [] }) {
+function MetroMap({ data, routeStations, details, selected, onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], visibleLines = null }) {
   const allStations = data.stations || [];
   const stations = useMemo(() => {
-    if (mode !== "center") return allStations;
-    // 서울 중심 상자: 강남·홍대·왕십리·서울역 일대를 크게 보기 위한 기본 화면
-    return allStations.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3);
-  }, [allStations, mode]);
+    let list = mode === "center"
+      ? allStations.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3)
+      : allStations;
+    if (visibleLines?.length) {
+      list = list.filter((s) => (s.lines || []).some((l) => visibleLines.includes(l)));
+    }
+    return list;
+  }, [allStations, mode, visibleLines]);
   const visibleNames = useMemo(() => new Set(stations.map((s) => s.name)), [stations]);
   const coords = useMemo(() => {
     const byName = {};
@@ -698,6 +948,21 @@ function MetroMap({ data, routeStations, details, selected, onSelect, mode = "ce
     const y = H - ((lat - bounds.minLat) / Math.max(bounds.maxLat - bounds.minLat, 0.001)) * H;
     return [x, y];
   };
+  const projectByCoords = (lat, lng) => {
+    const x = ((lng - bounds.minLng) / Math.max(bounds.maxLng - bounds.minLng, 0.001)) * W;
+    const y = H - ((lat - bounds.minLat) / Math.max(bounds.maxLat - bounds.minLat, 0.001)) * H;
+    return [x, y];
+  };
+
+  const [view, setView] = useState({ zoom: 1, cx: W / 2, cy: H / 2 });
+  const dragRef = useRef(null);
+  useEffect(() => {
+    setView({ zoom: 1, cx: W / 2, cy: H / 2 });
+  }, [mode]);
+  const zoom2dBy = (factor) => {
+    setView((v) => ({ ...v, zoom: Math.min(8, Math.max(1, v.zoom * factor)) }));
+  };
+  const viewBox = `${view.cx - W / view.zoom / 2} ${view.cy - H / view.zoom / 2} ${W / view.zoom} ${H / view.zoom}`;
 
   const routePoints = (routeStations || [])
     .map((name) => project(name))
@@ -706,10 +971,43 @@ function MetroMap({ data, routeStations, details, selected, onSelect, mode = "ce
     .join(" ");
 
   return (
-    <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="metro-map" role="img" aria-label="서울 지하철 노선도">
+    <div className="map2d-wrap">
+      <div className="map-zoom-controls">
+        <button type="button" className="map-zoom-btn" onClick={() => zoom2dBy(1.4)} aria-label="확대">+</button>
+        <button type="button" className="map-zoom-btn" onClick={() => zoom2dBy(1 / 1.4)} aria-label="축소">−</button>
+        <button type="button" className="map-zoom-btn" style={{ fontSize: 12 }} onClick={() => setView({ zoom: 1, cx: W / 2, cy: H / 2 })} aria-label="원래 크기로">
+          1:1
+        </button>
+      </div>
+      <svg
+        viewBox={viewBox}
+        className="metro-map"
+        role="img"
+        aria-label="서울 지하철 노선도"
+        onWheel={(e) => {
+          e.preventDefault();
+          zoom2dBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+        }}
+        onPointerDown={(e) => {
+          dragRef.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!dragRef.current || view.zoom <= 1) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const unitPerPx = W / view.zoom / Math.max(rect.width, 1);
+          setView((v) => ({
+            ...v,
+            cx: Math.min(W, Math.max(0, dragRef.current.cx - (e.clientX - dragRef.current.x) * unitPerPx)),
+            cy: Math.min(H, Math.max(0, dragRef.current.cy - (e.clientY - dragRef.current.y) * unitPerPx)),
+          }));
+        }}
+        onPointerUp={() => { dragRef.current = null; }}
+        onPointerCancel={() => { dragRef.current = null; }}
+        style={{ cursor: view.zoom > 1 ? "grab" : "default", touchAction: "none" }}
+      >
         {(data.lines || []).map((line) =>
-          (line.edges || []).map(([a, b], i) => {
+          (visibleLines?.length && !visibleLines.includes(line.name) ? [] : (line.edges || [])).map(([a, b], i) => {
             if (!visibleNames.has(a) || !visibleNames.has(b)) return null;
             const pa = project(a);
             const pb = project(b);
@@ -777,21 +1075,43 @@ function MetroMap({ data, routeStations, details, selected, onSelect, mode = "ce
           const isTransfer = (s.lines || []).length > 1;
           const isSelected = selected === s.name;
           const inRoute = (routeStations || []).includes(s.name);
-          if (!isTransfer && !isSelected && !inRoute) return null;
+          if (!showAllLabels && !isTransfer && !isSelected && !inRoute) return null;
           const p = project(s.name);
           if (!p) return null;
           return (
             <text
               key={`label-${s.name}`}
-              x={p[0] + 8}
-              y={p[1] - 8}
-              fontSize="11"
+              x={p[0] + 6}
+              y={p[1] - 6}
+              fontSize={showAllLabels && !isTransfer && !inRoute ? "8.5" : "11"}
               fontWeight="700"
               fill="#1e293b"
+              stroke="#ffffff"
+              strokeWidth="3"
+              paintOrder="stroke"
               style={{ pointerEvents: "none" }}
             >
               {s.name}
             </text>
+          );
+        })}
+        {(busStops || []).map((p, i) => {
+          if (!p.lat || !p.lng) return null;
+          const [x, y] = projectByCoords(p.lat, p.lng);
+          return (
+            <rect key={`bus-${i}`} x={x - 5} y={y - 5} width="10" height="10" fill="#3b82f6" stroke="#1e40af" strokeWidth="1.6">
+              <title>{`${p.label || "버스정류장"}${p.address ? ` · ${p.address}` : ""}`}</title>
+            </rect>
+          );
+        })}
+        {(taxiStands || []).map((p, i) => {
+          if (!p.lat || !p.lng) return null;
+          const [x, y] = projectByCoords(p.lat, p.lng);
+          const pts = `${x},${y - 8} ${x + 8},${y} ${x},${y + 8} ${x - 8},${y}`;
+          return (
+            <polygon key={`taxi-${i}`} points={pts} fill="#f59e0b" stroke="#92400e" strokeWidth="1.6">
+              <title>{`${p.label || "택시승강장"}${p.address ? ` · ${p.address}` : ""}`}</title>
+            </polygon>
           );
         })}
       </svg>

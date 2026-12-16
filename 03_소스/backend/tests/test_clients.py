@@ -93,6 +93,17 @@ def test_kakao_keyword_search_parse():
     assert places[0]["lng"] == 127.0276
 
 
+def test_kakao_nearby_parse():
+    payload = {"documents": [{
+        "place_name": "강남역버스정류장", "road_address_name": "서울 강남구 강남대로",
+        "x": "127.0276", "y": "37.4979", "distance": "123",
+    }]}
+    client = KakaoLocalClient(api_key="k", transport=_json_transport(payload))
+    places = client.search_nearby("버스", 127.0276, 37.4979, 2000)
+    assert places[0]["distance"] == 123
+    assert places[0]["lat"] == 37.4979
+
+
 def test_seoul_position_parse():
     payload = {"realtimePosition": {"code": "INFO-000", "row": [
         {"statnNm": "강남", "trainNo": "2041", "trainSttus": 0},

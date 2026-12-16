@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -9,16 +9,22 @@ import "leaflet/dist/leaflet.css";
  * - 추천 경로: 주황색 굵은 폴리라인
  * - 실시간 열차: 붉은 원형 마커 (키가 있을 때만 데이터가 옴)
  */
-export default function SubwayLeafletMap({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [] }) {
+export default function SubwayLeafletMap({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], visibleLines = null }) {
   const mountRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
+  const [zoom, setZoom] = useState(13);
 
   const stations = useMemo(() => {
     const all = data?.stations || [];
-    if (mode !== "center") return all;
-    return all.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3);
-  }, [data, mode]);
+    let list = mode === "center"
+      ? all.filter((s) => s.lat >= 37.42 && s.lat <= 37.68 && s.lng >= 126.8 && s.lng <= 127.3)
+      : all;
+    if (visibleLines?.length) {
+      list = list.filter((s) => (s.lines || []).some((l) => visibleLines.includes(l)));
+    }
+    return list;
+  }, [data, mode, visibleLines]);
 
   const byName = useMemo(() => {
     const map = {};
@@ -28,7 +34,8 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
 
   useEffect(() => {
     if (!mountRef.current || mapRef.current) return;
-    const map = L.map(mountRef.current).setView([37.5665, 126.978], 12);
+    const map = L.map(mountRef.current, { zoomControl: true }).setView([37.5665, 126.978], 13);
+    map.on("zoomend", () => setZoom(map.getZoom()));
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -53,6 +60,7 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
     const routeSet = new Set(routeStations || []);
 
     (data?.lines || []).forEach((line) => {
+      if (visibleLines?.length && !visibleLines.includes(line.name)) return;
       (line.edges || []).forEach(([a, b]) => {
         if (!visible.has(a) || !visible.has(b)) return;
         const sa = byName[a];
@@ -85,7 +93,7 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
         fillOpacity: 1,
       }).addTo(layer);
       marker.on("click", () => onSelect?.(s.name));
-      if (isTransfer || isRoute || isSelected) {
+      if ((showAllLabels && zoom >= 13) || isTransfer || isRoute || isSelected) {
         marker.bindTooltip(s.name, {
           permanent: true,
           direction: "top",
@@ -95,6 +103,20 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
       } else {
         marker.bindTooltip(s.name, { direction: "top", offset: [0, -6] });
       }
+    });
+
+    (busStops || []).forEach((p) => {
+      if (!p.lat || !p.lng) return;
+      L.circleMarker([p.lat, p.lng], {
+        radius: 6, color: "#1e40af", weight: 2, fillColor: "#3b82f6", fillOpacity: 1,
+      }).bindTooltip(`${p.label || "버스정류장"}${p.address ? ` · ${p.address}` : ""}`, { direction: "top", offset: [0, -8] }).addTo(layer);
+    });
+
+    (taxiStands || []).forEach((p) => {
+      if (!p.lat || !p.lng) return;
+      L.circleMarker([p.lat, p.lng], {
+        radius: 6, color: "#92400e", weight: 2, fillColor: "#f59e0b", fillOpacity: 1,
+      }).bindTooltip(`${p.label || "택시승강장"}${p.address ? ` · ${p.address}` : ""}`, { direction: "top", offset: [0, -8] }).addTo(layer);
     });
 
     (trains || []).forEach((t) => {
@@ -110,7 +132,7 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
         .bindTooltip(`${t.line || ""} ${t.train_no || ""} · ${t.station}`, { direction: "top", offset: [0, -8] })
         .addTo(layer);
     });
-  }, [data, mode, stations, byName, routeStations, trains, selected, onSelect]);
+  }, [data, mode, stations, byName, routeStations, trains, selected, onSelect, showAllLabels, zoom, busStops, taxiStands, visibleLines]);
 
   return (
     <div>
