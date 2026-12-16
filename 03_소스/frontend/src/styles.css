@@ -5,26 +5,62 @@
 body {
   margin: 0;
   font-family: "Malgun Gothic", system-ui, sans-serif;
-  background: #f2f4f8;
-  color: #1a2233;
+  background: #eef2f7;
+  color: #16213a;
+}
+
+.hero {
+  background: linear-gradient(135deg, #0f2a5c, #2563eb 70%, #0ea5e9);
+  color: #fff;
+  padding: 28px 20px 18px;
+}
+
+.hero h1 {
+  margin: 0 auto 8px;
+  max-width: 960px;
+  font-size: 28px;
+}
+
+.hero p {
+  margin: 0 auto 16px;
+  max-width: 960px;
+  opacity: 0.92;
+}
+
+.tabs {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tab {
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 700;
+}
+
+.tab.active {
+  background: #fff;
+  color: #1d4ed8;
 }
 
 .page {
-  max-width: 860px;
+  max-width: 960px;
   margin: 0 auto;
   padding: 20px 16px 48px;
 }
 
-.subtitle {
-  color: #5a6b85;
-}
-
 .card {
   background: #fff;
-  border-radius: 12px;
-  padding: 18px;
+  border-radius: 14px;
+  padding: 20px;
   margin-top: 16px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
+  box-shadow: 0 2px 10px rgb(15 42 92 / 8%);
 }
 
 label {
@@ -36,11 +72,12 @@ label {
 
 input,
 select {
-  padding: 9px 10px;
+  padding: 10px 11px;
   border: 1px solid #c4cede;
   border-radius: 8px;
   font-size: 15px;
   width: 100%;
+  background: #fff;
 }
 
 .grid2 {
@@ -67,18 +104,26 @@ button {
   background: #2563eb;
   color: #fff;
   width: 100%;
-  padding: 12px;
+  padding: 13px;
   font-weight: 700;
+}
+
+.primary:hover {
+  background: #1d4ed8;
 }
 
 .secondary {
   background: #e8eefc;
   color: #1d4ed8;
   margin-bottom: 12px;
+  font-weight: 600;
 }
 
-.error {
-  color: #b91c1c;
+.error.box {
+  color: #991b1b;
+  background: #fee2e2;
+  border-radius: 10px;
+  padding: 12px 14px;
 }
 
 .warning {
@@ -93,28 +138,127 @@ button {
   font-size: 13px;
 }
 
+.table-wrap {
+  overflow-x: auto;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
   font-size: 14px;
-  overflow-x: auto;
 }
 
 th,
 td {
   border-bottom: 1px solid #e2e8f0;
-  padding: 8px;
+  padding: 9px 8px;
   text-align: left;
   white-space: nowrap;
 }
 
 tr.recommended {
   background: #eff6ff;
+  font-weight: 700;
+}
+
+.route-details details {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+
+.route-details summary {
+  cursor: pointer;
   font-weight: 600;
+}
+
+.segment {
+  margin: 8px 0 0;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.line-badge {
+  display: inline-block;
+  color: #fff;
+  border-radius: 5px;
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .recommendation {
   margin-top: 16px;
   border-top: 1px solid #e2e8f0;
   padding-top: 12px;
+}
+
+.fav-row {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+}
+
+.fav-row input,
+.fav-row select {
+  flex: 1;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 4px 6px 4px 12px;
+}
+
+.chip button {
+  background: transparent;
+  color: #1d4ed8;
+  padding: 2px 6px;
+  font-weight: 600;
+}
+
+.chip .chip-x {
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+.metro-map {
+  width: 100%;
+  height: auto;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.selected-station {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.selected-station .secondary {
+  margin-bottom: 0;
+}
+
+.json-box {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 10px;
+  padding: 12px;
+  overflow-x: auto;
+  font-size: 13px;
 }

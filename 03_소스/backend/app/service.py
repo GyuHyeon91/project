@@ -43,8 +43,14 @@ def _load_graph() -> SubwayGraph:
     csv_path = config.get("TIMETABLE_CSV_PATH")
     if csv_path and Path(csv_path).is_file():
         _graph_cache = SubwayGraph.from_timetable_csv(csv_path)
-    else:
-        _graph_cache = build_sample_graph()
+        return _graph_cache
+    json_path = config.get("SEOUL_METRO_JSON_PATH") or str(
+        Path(config.project_root()) / "04_데이터셋" / "raw" / "seoul_metro_lines.json"
+    )
+    if Path(json_path).is_file():
+        _graph_cache = SubwayGraph.from_line_json(json_path)
+        return _graph_cache
+    _graph_cache = build_sample_graph()
     return _graph_cache
 
 
@@ -199,4 +205,5 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
         "warnings": warnings,
         "sources": sources,
         "graph_is_sample": bool(_load_graph().is_sample),
+        "graph_source": _load_graph().source_label,
     }

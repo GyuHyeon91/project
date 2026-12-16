@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import config
+from .clients import ClientError, CongestionClient, SeoulArrivalClient
 from .config import key_status
 from .db import add_favorite, delete_favorite, list_favorites
 from .service import _load_graph, recommend
@@ -50,13 +51,50 @@ def health():
         "keys_set": key_status(),
         "graph_stations": len(graph.station_names),
         "graph_is_sample": graph.is_sample,
+        "graph_source": graph.source_label,
     }
 
 
 @app.get("/api/stations")
 def stations():
     graph = _load_graph()
-    return {"stations": graph.station_names, "is_sample": graph.is_sample}
+    details = [
+        {"name": name, "lat": lat, "lng": lng, "lines": graph.station_lines[name]}
+        for name, (lat, lng) in sorted(graph.coords.items())
+    ]
+    return {
+        "stations": graph.station_names,
+        "is_sample": graph.is_sample,
+        "source": graph.source_label,
+        "details": details,
+    }
+
+
+@app.get("/api/graph/mapdata")
+def graph_mapdata():
+    return _load_graph().map_data()
+
+
+@app.get("/api/realtime/arrivals")
+def realtime_arrivals(station: str):
+    client = SeoulArrivalClient()
+    if not client.enabled:
+        return {"enabled": False, "station": station, "arrivals": [], "message": "서울 열린데이터 인증키가 설정되지 않았습니다."}
+    try:
+        return {"enabled": True, "station": station, "arrivals": client.get_arrivals(station)}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/realtime/congestion")
+def realtime_congestion(line: str):
+    client = CongestionClient()
+    if not client.enabled:
+        return {"enabled": False, "line": line, "message": "공공데이터 서비스 키가 설정되지 않았습니다."}
+    try:
+        return {"enabled": True, **client.get_congestion(line)}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.post("/api/routes/recommend")

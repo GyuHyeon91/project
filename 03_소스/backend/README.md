@@ -38,6 +38,10 @@ python -m poc.run_experiments exp1a --sx 126.9027 --sy 37.5349 --ex 126.9145 --e
 
 ## 자체 지하철 그래프에 실제 데이터 넣기
 
-1. 공공데이터포털 시각표 CSV(15098251)를 로그인 후 다운로드해 `04_데이터셋/raw`에 저장합니다. (합성 샘플 파일 `sample_timetable.csv`는 실제 데이터가 아닙니다.)
-2. `.env`에 `TIMETABLE_CSV_PATH`를 그 파일 경로로 설정합니다.
-3. 서버를 재시작하면 그래프가 실제 데이터로 빌드됩니다. 경로가 없으면 샘플 그래프로 자동 대체되고 응답에 표시됩니다.
+서버는 다음 순서로 그래프 데이터를 선택합니다.
+
+1. `TIMETABLE_CSV_PATH`에 지정한 실제 시각표 CSV (공공데이터포털 15098251, 로그인 후 다운로드)
+2. `04_데이터셋/raw/seoul_metro_lines.json` (기본값, `04_데이터셋/sample-data-scripts/download_seoul_metro_data.py`로 내려받음. 원본 참조: 서울 열린데이터 OA-15442)
+3. 샘플 네트워크 (합성 데이터, 위 두 파일이 없을 때만)
+
+실제 시각표 CSV를 쓰려면 `.env`에 `TIMETABLE_CSV_PATH`를 설정하고 서버를 재시작하세요. JSON 그래프의 간선 시간은 좌표 거리 기반 추정값입니다.

@@ -17,22 +17,25 @@ def test_health_has_no_secret_values():
 def test_stations_endpoint():
     resp = client.get("/api/stations")
     assert resp.status_code == 200
-    assert "가온" in resp.json()["stations"]
+    assert len(resp.json()["stations"]) > 0
 
 
-def test_recommend_with_sample_graph():
+def test_recommend_with_graph():
+    stations = client.get("/api/stations").json()["stations"]
+    if "강남" in stations and "홍대입구" in stations:
+        origin, dest, transfers = "강남", "홍대입구", 0
+    else:
+        origin, dest, transfers = "가온", "카온", 1
     resp = client.post("/api/routes/recommend", json={
         "engine": "graph",
-        "origin_station": "가온",
-        "destination_station": "카온",
-        "deadline": "2026-12-16T17:00:00+09:00",
+        "origin_station": origin,
+        "destination_station": dest,
     })
     assert resp.status_code == 200
     data = resp.json()
     assert len(data["routes"]) >= 1
-    assert data["routes"][0]["transfers"] == 1
+    assert data["routes"][0]["transfers"] == transfers
     assert data["recommendation"]["recommended_id"] == data["routes"][0]["id"]
-    assert data["graph_is_sample"] is True
 
 
 def test_favorites_crud(tmp_path, monkeypatch):

@@ -89,7 +89,7 @@ def compute_metrics(
         return (
             1 if item["includes_disrupted"] else 0,
             1 if item["late_risk"] else 0,
-            item.get("total_time_min") or 0,
+            item.get("score_min") or item.get("total_time_min") or 0,
             -(item["deadline_buffer_min"] or 0),
         )
 

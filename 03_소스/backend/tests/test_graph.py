@@ -1,4 +1,5 @@
 import csv
+import json
 
 from app.graph import SubwayGraph
 from app.sample_graph import build_sample_graph
@@ -32,6 +33,27 @@ def test_loop_line_provides_alternative_routes():
     assert len(routes) == 2
     signatures = {tuple(r["stations"]) for r in routes}
     assert len(signatures) == 2
+
+
+def test_build_from_line_json(tmp_path):
+    path = tmp_path / "lines.json"
+    payload = {"DATA": [{
+        "line": "2호선", "color": "#00A84D",
+        "node": [
+            {"station": [{"line": "2호선", "name": "강남", "lat": 37.4979, "lng": 127.0276},
+                         {"line": "2호선", "name": "역삼", "lat": 37.5006, "lng": 127.0365}]},
+            {"station": [{"line": "2호선", "name": "역삼", "lat": 37.5006, "lng": 127.0365},
+                         {"line": "2호선", "name": "선릉", "lat": 37.5045, "lng": 127.0489}]},
+        ],
+    }]}
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    graph = SubwayGraph.from_line_json(str(path))
+    routes = graph.find_routes("강남", "선릉", k=1)
+    assert routes and routes[0]["stations"] == ["강남", "역삼", "선릉"]
+    data = graph.map_data()
+    assert graph.coords["강남"] == (37.4979, 127.0276)
+    assert data["lines"][0]["color"] == "#00A84D"
+    assert len(data["lines"][0]["edges"]) == 2
 
 
 def test_no_path_raises_station_not_found_routes_empty():
