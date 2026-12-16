@@ -31,7 +31,7 @@ def load_env() -> None:
             name, value = line.split("=", 1)
             name = name.strip()
             value = value.strip().strip('"').strip("'")
-            if name and name not in os.environ:
+            if name and (name not in os.environ or not os.environ.get(name)):
                 os.environ[name] = value
         return
 

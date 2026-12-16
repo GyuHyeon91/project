@@ -29,7 +29,17 @@ class BaseClient:
         self.transport = transport or _default_transport
 
     def _request_json(self, method: str, url: str, headers: dict | None = None, body: bytes | None = None):
-        status, raw = self.transport(method, url, headers or {}, body)
+        try:
+            status, raw = self.transport(method, url, headers or {}, body)
+        except urllib.error.HTTPError as exc:
+            snippet = ""
+            try:
+                snippet = exc.read().decode("utf-8", errors="ignore")[:200]
+            except Exception:
+                pass
+            raise ClientError(f"HTTP {exc.code}: {snippet}") from exc
+        except Exception as exc:  # 네트워크 오류 등
+            raise ClientError(f"요청 실패: {exc}") from exc
         if status >= 400:
             raise ClientError(f"HTTP {status}: {url.split('?')[0]}")
         return json.loads(raw.decode("utf-8"))
@@ -62,6 +72,12 @@ class ODsayClient(BaseClient):
         }
         url = self.BASE + "?" + urllib.parse.urlencode(params)
         data = self._request_json("GET", url)
+        top_error = data.get("error")
+        if top_error:
+            first = top_error[0] if isinstance(top_error, list) and top_error else top_error
+            if isinstance(first, dict):
+                raise ClientError(f"ODsay 오류 {first.get('code')}: {first.get('message')}")
+            raise ClientError(f"ODsay 오류: {first}")
         result = data.get("result") or {}
         if "error" in result:
             err = result["error"]
@@ -182,6 +198,8 @@ class SeoulArrivalClient(BaseClient):
             f"{self.api_key}/json/realtimeStationArrival/0/{rows}/{encoded}"
         )
         data = self._request_json("GET", url)
+        if str(data.get("code") or "").startswith("ERROR") or (data.get("status") or 0) >= 400:
+            raise ClientError(f"서울 열린데이터 오류 {data.get('code')}: {data.get('message')}")
         payload = data.get("realtimeStationArrival") or {}
         code = str(payload.get("code") or "")
         if code and code not in ("INFO-000",):
@@ -222,6 +240,8 @@ class SeoulPositionClient(BaseClient):
             f"{self.api_key}/json/realtimePosition/0/100/{encoded}"
         )
         data = self._request_json("GET", url)
+        if str(data.get("code") or "").startswith("ERROR") or (data.get("status") or 0) >= 400:
+            raise ClientError(f"서울 열린데이터 오류 {data.get('code')}: {data.get('message')}")
         payload = data.get("realtimePosition") or {}
         code = str(payload.get("code") or "")
         if code and code not in ("INFO-000",):
@@ -268,10 +288,10 @@ class CongestionClient(BaseClient):
         super().__init__(transport)
         self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
         self.operations = operations or {
-            "2": config.get("CONGESTION_OP_2", "getCongestionLine2"),
-            "4": config.get("CONGESTION_OP_4", "getCongestionLine4"),
-            "5": config.get("CONGESTION_OP_5", "getCongestionLine5"),
-            "7": config.get("CONGESTION_OP_7", "getCongestionLine7"),
+            "2": config.get("CONGESTION_OP_2", "getLine2"),
+            "4": config.get("CONGESTION_OP_4", "getLine4"),
+            "5": config.get("CONGESTION_OP_5", "getLine5"),
+            "7": config.get("CONGESTION_OP_7", "getLine7"),
         }
 
     @property
