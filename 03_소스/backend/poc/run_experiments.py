@@ -54,8 +54,13 @@ def exp1b(args) -> int:
         graph = SubwayGraph.from_timetable_csv(args.csv)
         source = "timetable_csv"
     else:
-        graph = build_sample_graph()
-        source = "sample_graph"
+        from pathlib import Path
+
+        json_path = Path(config.project_root()) / "04_데이터셋" / "raw" / "seoul_metro_lines.json"
+        if not json_path.is_file():
+            return record("EXP-1B", "BLOCKED", {"reason": "실제 지하철 데이터 파일이 없습니다. 샘플 데이터는 출력하지 않습니다."})
+        graph = SubwayGraph.from_line_json(str(json_path))
+        source = "seoul_metro_json"
     routes = graph.find_routes(args.start, args.end, k=3)
     return record("EXP-1B", "OK" if routes else "FAILED", {
         "graph_source": source,

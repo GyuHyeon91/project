@@ -9,7 +9,7 @@ import "leaflet/dist/leaflet.css";
  * - 추천 경로: 주황색 굵은 폴리라인
  * - 실시간 열차: 붉은 원형 마커 (키가 있을 때만 데이터가 옴)
  */
-export default function SubwayLeafletMap({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], visibleLines = null }) {
+export default function SubwayLeafletMap({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], visibleLines = null, myLocation = null, focusLocation = null, routeGeometry = null, routeMode = "", weatherPoints = [], congestionPoints = [], congestionSegments = [], showStations = true, rtCongestionByLine = {}, compact = false }) {
   const mountRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
@@ -52,6 +52,12 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
   }, []);
 
   useEffect(() => {
+    if (mapRef.current && focusLocation) {
+      mapRef.current.flyTo([focusLocation.lat, focusLocation.lng], Math.max(mapRef.current.getZoom(), 13));
+    }
+  }, [focusLocation]);
+
+  useEffect(() => {
     const map = mapRef.current;
     const layer = layerRef.current;
     if (!map || !layer) return;
@@ -81,7 +87,67 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
       L.polyline(routeLatLngs, { color: "#f59e0b", weight: 8, opacity: 0.95 }).addTo(layer);
     }
 
-    stations.forEach((s) => {
+    if (routeGeometry?.length > 1) {
+      const routeColor = routeMode === "walk" ? "#16a34a" : routeMode === "drive" ? "#2563eb" : "#dc2626";
+      L.polyline(routeGeometry, { color: routeColor, weight: 6, opacity: 0.95 }).addTo(layer);
+      const step = Math.max(1, Math.floor(routeGeometry.length / 14));
+      for (let i = 0; i < routeGeometry.length - 1; i += step) {
+        const [lat1, lng1] = routeGeometry[i];
+        const [lat2, lng2] = routeGeometry[i + 1];
+        const ang = (Math.atan2((lng2 - lng1) * Math.cos((lat1 * Math.PI) / 180), lat2 - lat1) * 180) / Math.PI;
+        L.marker([lat1, lng1], {
+          icon: L.divIcon({
+            className: "route-arrow-wrap",
+            html: `<span class="route-arrow" style="transform: rotate(${ang}deg)">▲</span>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12],
+          }),
+          interactive: false,
+        }).addTo(layer);
+      }
+    }
+
+    (congestionSegments || []).forEach((seg) => {
+      if (!seg.from_lat || !seg.to_lat) return;
+      const rate = seg.congestion_rate || 0;
+      const color = rate >= 150 ? "#dc2626" : rate >= 110 ? "#ea580c" : rate >= 80 ? "#d97706" : "#16a34a";
+      L.polyline(
+        [
+          [seg.from_lat, seg.from_lng],
+          [seg.to_lat, seg.to_lng],
+        ],
+        { color, weight: 9, opacity: 0.8 }
+      ).bindTooltip(`${seg.line} ${seg.from}↔${seg.to} · 혼잡도 ${rate}% (${seg.congestion_label || ""})`, { direction: "top" }).addTo(layer);
+    });
+
+    (congestionPoints || []).forEach((p) => {
+      if (!p.lat || !p.lng) return;
+      const rate = p.congestion_rate || 0;
+      const color = rate >= 150 ? "#dc2626" : rate >= 110 ? "#ea580c" : rate >= 80 ? "#d97706" : "#16a34a";
+      L.circleMarker([p.lat, p.lng], {
+        radius: Math.min(4 + rate / 25, 13),
+        color,
+        weight: 1.5,
+        fillColor: color,
+        fillOpacity: 0.55,
+      }).bindTooltip(`${p.station} · ${rate}% (${p.congestion_label || ""})`, { direction: "top", offset: [0, -8] }).addTo(layer);
+    });
+
+    (weatherPoints || []).forEach((p) => {
+      if (!p.lat || !p.lng || !p.weather) return;
+      const w = p.weather;
+      const icon = /비/.test(w.condition || "") ? "☔" : /눈/.test(w.condition || "") ? "❄" : /구름|흐림/.test(w.condition || "") ? "☁" : "☀";
+      L.marker([p.lat, p.lng], {
+        icon: L.divIcon({
+          className: "weather-pin-wrap",
+          html: `<span class="weather-pin">${icon} ${w.temp_c ?? "-"}°</span>`,
+          iconSize: [64, 26],
+          iconAnchor: [32, 13],
+        }),
+      }).bindTooltip(`${p.label || ""} ${w.condition || ""} · 강수확률 ${w.precip_prob_pct ?? "-"}%`, { direction: "top", offset: [0, -14] }).addTo(layer);
+    });
+
+    if (showStations) stations.forEach((s) => {
       const isTransfer = (s.lines || []).length > 1;
       const isRoute = routeSet.has(s.name);
       const isSelected = selected === s.name;
@@ -105,6 +171,24 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
       }
     });
 
+    if (showStations) {
+      stations.forEach((s) => {
+        (s.lines || []).forEach((lineName) => {
+          const num = (String(lineName).match(/\d+/) || [null])[0];
+          const rate = num ? rtCongestionByLine?.[num] : null;
+          if (rate === null || rate === undefined) return;
+          const color = rate >= 150 ? "#dc2626" : rate >= 110 ? "#ea580c" : rate >= 80 ? "#d97706" : "#16a34a";
+          L.circleMarker([s.lat, s.lng], {
+            radius: Math.min(6 + rate / 22, 15),
+            color,
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 0.3,
+          }).bindTooltip(`${s.name} · ${lineName} 실시간 혼잡도 ${rate}%`, { direction: "top", offset: [0, -10] }).addTo(layer);
+        });
+      });
+    }
+
     (busStops || []).forEach((p) => {
       if (!p.lat || !p.lng) return;
       L.circleMarker([p.lat, p.lng], {
@@ -119,8 +203,36 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
       }).bindTooltip(`${p.label || "택시승강장"}${p.address ? ` · ${p.address}` : ""}`, { direction: "top", offset: [0, -8] }).addTo(layer);
     });
 
+    if (myLocation?.lat) {
+      L.circle([myLocation.lat, myLocation.lng], {
+        radius: myLocation.accuracy || 50,
+        color: "#2563eb",
+        weight: 1,
+        fillColor: "#3b82f6",
+        fillOpacity: 0.12,
+      }).addTo(layer);
+      L.circleMarker([myLocation.lat, myLocation.lng], {
+        radius: 9,
+        color: "#ffffff",
+        weight: 3,
+        fillColor: "#2563eb",
+        fillOpacity: 1,
+      }).bindTooltip("내 위치", { permanent: true, direction: "top", offset: [0, -10], className: "station-label" }).addTo(layer);
+      if (myLocation.heading !== null && myLocation.heading !== undefined) {
+        L.marker([myLocation.lat, myLocation.lng], {
+          icon: L.divIcon({
+            className: "route-arrow-wrap",
+            html: `<span class="route-arrow my-heading" style="transform: rotate(${myLocation.heading}deg)">▲</span>`,
+            iconSize: [26, 26],
+            iconAnchor: [13, 13],
+          }),
+          interactive: false,
+        }).addTo(layer);
+      }
+    }
+
     (trains || []).forEach((t) => {
-      const s = byName[t.station];
+      const s = t.lat && t.lng ? { lat: t.lat, lng: t.lng } : byName[t.station];
       if (!s) return;
       L.circleMarker([s.lat, s.lng], {
         radius: 7,
@@ -129,14 +241,14 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
         fillColor: "#dc2626",
         fillOpacity: 1,
       })
-        .bindTooltip(`${t.line || ""} ${t.train_no || ""} · ${t.station}`, { direction: "top", offset: [0, -8] })
+        .bindTooltip(`${t.mode === "BUS" ? "버스" : t.line || ""} ${t.train_no || t.vehicle_no || t.route || ""} · ${t.station || ""}`, { direction: "top", offset: [0, -8] })
         .addTo(layer);
     });
-  }, [data, mode, stations, byName, routeStations, trains, selected, onSelect, showAllLabels, zoom, busStops, taxiStands, visibleLines]);
+  }, [data, mode, stations, byName, routeStations, trains, selected, onSelect, showAllLabels, zoom, busStops, taxiStands, visibleLines, myLocation, routeGeometry, routeMode, weatherPoints, congestionPoints, congestionSegments, showStations, rtCongestionByLine]);
 
   return (
     <div>
-      <div ref={mountRef} className="leaflet-map" />
+      <div ref={mountRef} className={compact ? "leaflet-map compact" : "leaflet-map"} />
       <p className="note">지도 위에 노선과 역을 겹쳐 표시합니다. 지도 © OpenStreetMap contributors · 역 {stations.length}개 표시 중</p>
     </div>
   );

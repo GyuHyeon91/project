@@ -75,3 +75,37 @@ def test_openmeteo_parser_and_fallback():
     assert w["source"] == "open_meteo"
     assert w["precip_prob_pct"] == 100.0
     assert "fallback_from" in w
+
+
+def test_kma_forecast_parser():
+    now = datetime(2026, 12, 16, 15, 30)
+    items = []
+    for hour, tmp, pop in [("1600", "5", "80"), ("1700", "4", "60")]:
+        for cat, val in [("TMP", tmp), ("POP", pop), ("PTY", "1"), ("PCP", "1.5"), ("WSD", "3.0"), ("SKY", "4")]:
+            items.append({"category": cat, "fcstValue": val, "fcstDate": "20261216", "fcstTime": hour})
+    payload = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": items}}}}
+    client = KMAWeatherClient(service_key="k", transport=_transport(payload))
+    fc = client.fetch_forecast(37.5665, 126.9780, now, hours=2)
+    assert len(fc) == 2
+    assert fc[0]["temp_c"] == 5.0
+    assert fc[0]["condition"] == "비"
+
+
+def test_openmeteo_forecast_parser():
+    payload = {
+        "hourly": {
+            "time": ["2026-12-16T15:00", "2026-12-16T16:00", "2026-12-16T17:00"],
+            "temperature_2m": [5.0, 4.5, 4.0],
+            "weather_code": [55, 61, 3],
+            "precipitation_probability": [100, 90, 40],
+            "precipitation": [0.28, 0.5, 0.0],
+            "snowfall": [0, 0, 0],
+            "relative_humidity_2m": [93, 90, 85],
+            "wind_speed_10m": [6.5, 5.0, 4.0],
+        }
+    }
+    client = OpenMeteoClient(transport=_transport(payload))
+    fc = client.fetch_forecast(37.4979, 127.0276, datetime(2026, 12, 16, 15, 30), hours=2)
+    assert len(fc) == 2
+    assert fc[0]["precip_prob_pct"] == 100.0
+    assert fc[1]["condition"] == "비"

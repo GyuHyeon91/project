@@ -71,7 +71,10 @@ class ODsayClient(BaseClient):
             "apiKey": self.api_key,
         }
         url = self.BASE + "?" + urllib.parse.urlencode(params)
-        data = self._request_json("GET", url)
+        # URI 플랫폼 키는 등록된 서비스 URI를 Referer로 보내야 인증됩니다.
+        # 배포 도메인이 바뀌면 .env의 ODSAY_REFERER를 실제 서비스 주소로 바꾸세요.
+        referer = config.get("ODSAY_REFERER", "http://127.0.0.1:8000/")
+        data = self._request_json("GET", url, headers={"Referer": referer})
         top_error = data.get("error")
         if top_error:
             first = top_error[0] if isinstance(top_error, list) and top_error else top_error
@@ -88,17 +91,31 @@ class ODsayClient(BaseClient):
             stations: list[str] = []
             lines: list[str] = []
             modes: list[str] = []
+            segments: list[dict] = []
             for sub in path.get("subPath") or []:
                 ttype = sub.get("trafficType")
-                modes.append({1: "SUBWAY", 2: "BUS"}.get(ttype, str(ttype)))
+                modes.append({1: "SUBWAY", 2: "BUS", 3: "WALK"}.get(ttype, str(ttype)))
                 for lane in sub.get("lane") or []:
                     name = lane.get("name")
                     if name and name not in lines:
                         lines.append(name)
+                sub_stations: list[str] = []
                 for st in (sub.get("passStopList") or {}).get("stations") or []:
                     name = st.get("stationName")
+                    if name:
+                        sub_stations.append(name)
                     if name and name not in stations:
                         stations.append(name)
+                dist_m = sub.get("distance") or 0
+                segments.append({
+                    "mode": {1: "SUBWAY", 2: "BUS", 3: "WALK"}.get(sub.get("trafficType"), str(sub.get("trafficType"))),
+                    "line": (sub.get("lane") or [{}])[0].get("name") if sub.get("lane") else "",
+                    "from": sub.get("startName") or (sub_stations[0] if sub_stations else ""),
+                    "to": sub.get("endName") or (sub_stations[-1] if sub_stations else ""),
+                    "stations": sub_stations,
+                    "time_min": sub.get("sectionTime"),
+                    "distance_km": round(dist_m / 1000, 2) if dist_m else None,
+                })
             total_walk_m = info.get("totalWalk") or 0
             routes.append({
                 "source": "odsay",
@@ -109,6 +126,8 @@ class ODsayClient(BaseClient):
                 "stations": stations,
                 "lines": lines,
                 "modes": modes,
+                "segments": segments,
+                "distance_km": round(sum(s["distance_km"] or 0 for s in segments), 2) if segments else None,
             })
         return routes
 
@@ -148,6 +167,7 @@ class TMAPClient(BaseClient):
             stations: list[str] = []
             lines: list[str] = []
             modes: list[str] = []
+            segments: list[dict] = []
             for leg in itin.get("legs") or []:
                 mode = leg.get("mode")
                 if mode and mode not in modes:
@@ -157,10 +177,23 @@ class TMAPClient(BaseClient):
                     lines.append(route)
                 pass_list = leg.get("passStopList") or {}
                 stop_list = pass_list.get("stationList") or pass_list.get("stations") or []
+                sub_stations: list[str] = []
                 for st in stop_list:
                     name = st.get("stationName")
+                    if name:
+                        sub_stations.append(name)
                     if name and name not in stations:
                         stations.append(name)
+                dist_m = leg.get("distance") or 0
+                segments.append({
+                    "mode": leg.get("mode") or "",
+                    "line": leg.get("route") or "",
+                    "from": (leg.get("start") or {}).get("name") or (sub_stations[0] if sub_stations else ""),
+                    "to": (leg.get("end") or {}).get("name") or (sub_stations[-1] if sub_stations else ""),
+                    "stations": sub_stations,
+                    "time_min": round((leg.get("sectionTime") or 0) / 60),
+                    "distance_km": round(dist_m / 1000, 2) if dist_m else None,
+                })
             fare = (((itin.get("fare") or {}).get("regular") or {}).get("totalFare"))
             routes.append({
                 "source": "tmap",
@@ -171,6 +204,8 @@ class TMAPClient(BaseClient):
                 "stations": stations,
                 "lines": lines,
                 "modes": modes,
+                "segments": segments,
+                "distance_km": round(sum(s["distance_km"] or 0 for s in segments), 2) if segments else None,
             })
         return routes
 
@@ -235,6 +270,139 @@ class TMAPDrivingClient(BaseClient):
             "segments": [{"mode": "TAXI", "line": "택시", "from": "출발지", "to": "목적지", "stations": []}],
             "note": "TMAP 자동차 경로 기준 택시 예상치입니다.",
         }
+
+
+class BusPositionClient(BaseClient):
+    """국토교통부 TAGO 버스 위치정보.
+
+    노선번호 -> 노선ID 조회 후 노선별 버스 GPS 위치를 조회합니다.
+    서울 도시코드 기본값은 11입니다. (TAGO 도시코드 목록 기준)
+    """
+
+    ROUTE_LIST_OP = "getRouteNoList"
+    POS_OP = "getRouteAcctoBusLcList"
+
+    def __init__(self, service_key: str = "", transport=None):
+        super().__init__(transport)
+        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.service_key)
+
+    def _get_items(self, base: str, operation: str, params: dict) -> list[dict]:
+        import os as _os
+
+        op = _os.environ.get(f"BUS_{operation.upper()}_OP", operation)
+        p = {"serviceKey": self.service_key, "_type": "json", "pageNo": 1, "numOfRows": 100, **params}
+        url = f"https://apis.data.go.kr/1613000/{base}/{op}?" + urllib.parse.urlencode(p)
+        data = self._request_json("GET", url)
+        response = data.get("response") or {}
+        header = response.get("header") or {}
+        code = str(header.get("resultCode") or "")
+        if code and code != "00":
+            raise ClientError(f"TAGO 오류 {code}: {header.get('resultMsg')}")
+        items = ((response.get("body") or {}).get("items") or {}).get("item") or []
+        return items if isinstance(items, list) else [items]
+
+    def resolve_route_id(self, route_no: str, city_code: str = "11") -> str:
+        items = self._get_items(
+            "BusRouteInfoInqireService", self.ROUTE_LIST_OP,
+            {"cityCode": city_code, "routeNo": route_no},
+        )
+        if not items:
+            raise ClientError(f"노선번호 {route_no}를 찾지 못했습니다.")
+        return str(items[0].get("routeid") or items[0].get("routeId") or "")
+
+    def get_bus_positions(self, route: str, city_code: str = "11") -> list[dict]:
+        if not self.enabled:
+            raise ClientError("공공데이터 서비스 키가 없습니다. .env의 DATA_GO_KR_SERVICE_KEY를 확인하세요.")
+        route_id = route if len(route) > 6 and any(ch.isalpha() for ch in route) else self.resolve_route_id(route, city_code)
+        items = self._get_items(
+            "BusLcInfoInqireService", self.POS_OP,
+            {"cityCode": city_code, "routeId": route_id},
+        )
+        positions = []
+        for item in items:
+            lat = item.get("gpslati")
+            lng = item.get("gpslong")
+            if lat is None or lng is None:
+                continue
+            positions.append({
+                "mode": "BUS",
+                "lat": float(lat),
+                "lng": float(lng),
+                "route": item.get("routenm") or route,
+                "vehicle_no": item.get("vehicleno"),
+                "station": item.get("nodenm"),
+                "nodeord": item.get("nodeord"),
+            })
+        return positions
+
+
+class NtceClient(BaseClient):
+    """서울교통공사 지하철 알림정보 (공공데이터포털 15144070).
+
+    GET https://apis.data.go.kr/B553766/ntce/getNtceList
+    열차 지연, 사고, 무정차 등 이례상황 공지를 1분 간격으로 제공합니다.
+    """
+
+    BASE = "https://apis.data.go.kr/B553766/ntce/getNtceList"
+
+    def __init__(self, service_key: str = "", transport=None):
+        super().__init__(transport)
+        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.service_key)
+
+    def get_notices(self) -> list[dict]:
+        if not self.enabled:
+            raise ClientError("공공데이터 서비스 키가 없습니다.")
+        params = {"serviceKey": self.service_key, "dataType": "JSON", "pageNo": 1, "numOfRows": 50}
+        url = self.BASE + "?" + urllib.parse.urlencode(params)
+        data = self._request_json("GET", url)
+        response = data.get("response") or {}
+        header = response.get("header") or {}
+        code = str(header.get("resultCode") or "")
+        if code and code != "00":
+            raise ClientError(f"지하철 알림 오류 {code}: {header.get('resultMsg')}")
+        items = ((response.get("body") or {}).get("items") or {}).get("item") or []
+        if isinstance(items, dict):
+            items = [items]
+        notices = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            lines_raw = item.get("lineNmLst")
+            if isinstance(lines_raw, list):
+                lines = [str(x) for x in lines_raw]
+            elif lines_raw:
+                lines = [s.strip() for s in str(lines_raw).replace(";", ",").split(",") if s.strip()]
+            else:
+                lines = []
+            codes_raw = item.get("stnSctnCdLst")
+            if isinstance(codes_raw, list):
+                codes = [str(x) for x in codes_raw]
+            elif codes_raw:
+                codes = [s.strip() for s in str(codes_raw).replace(";", ",").split(",") if s.strip()]
+            else:
+                codes = []
+            notices.append({
+                "source": "seoul_metro_ntce",
+                "title": item.get("noftTtl"),
+                "message": item.get("noftCn"),
+                "type_code": item.get("noftSeCd"),
+                "occurred_at": item.get("noftOcrnDt"),
+                "started_at": item.get("xcseSitnBgngDt"),
+                "ended_at": item.get("xcseSitnEndDt"),
+                "lines": lines,
+                "station_codes": codes,
+                "nonstop": item.get("nonstopYn"),
+                "direction": item.get("upbdnbSe"),
+            })
+        return notices
 
 
 class KakaoLocalClient(BaseClient):
@@ -455,22 +623,71 @@ class CongestionClient(BaseClient):
         items = _find_items(data)
         rates: list[float] = []
         updated_at = None
+        trains: list[dict] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
+            item_rates: list[float] = []
+            grades: list[str] = []
+            station = None
+            next_station = None
+            train_no = None
             for key, value in item.items():
-                if "congestion" in key.lower() and "rate" in key.lower():
+                low = key.lower()
+                if "congestion" in low and "rate" in low:
                     try:
                         rates.append(float(value))
+                        item_rates.append(float(value))
                     except (TypeError, ValueError):
                         pass
-                if "regdt" in key.lower() or "updated" in key.lower():
+                if "congestion" in low and ("grade" in low or "grd" in low or "등급" in key):
+                    grades.append(str(value))
+                if ("stn" in low or "역" in key) and isinstance(value, str):
+                    if "nxt" in low or "next" in low or "다음" in key:
+                        next_station = next_station or value
+                    elif "cur" in low or "now" in low or "현재" in key:
+                        station = station or value
+                    elif station is None:
+                        station = value
+                if ("trn" in low or "train" in low or "열차" in key) and train_no is None and value:
+                    train_no = str(value)
+                if "regdt" in low or "updated" in key.lower() or "갱신" in key:
                     updated_at = updated_at or value
+            if item_rates or station or next_station:
+                trains.append({
+                    "line": str(line_number),
+                    "train_no": train_no,
+                    "station": station,
+                    "next_station": next_station,
+                    "avg_rate": round(sum(item_rates) / len(item_rates), 1) if item_rates else None,
+                    "car_grades": grades,
+                })
         return {
             "line": str(line_number),
             "avg_congestion_rate": round(sum(rates) / len(rates), 1) if rates else None,
             "sample_count": len(rates),
             "updated_at": updated_at,
+            "trains": trains,
+        }
+
+    def get_station_congestion(self, line_number: str, station: str) -> dict:
+        """특정 역(현재역/다음역)에 있는 열차들의 혼잡도로 대기 혼잡을 추정합니다."""
+        data = self.get_congestion(line_number)
+        def norm(name):
+            return str(name or "").replace("역", "").strip()
+        target = norm(station)
+        trains = [
+            t for t in data.get("trains") or []
+            if norm(t.get("station")) == target or norm(t.get("next_station")) == target
+        ]
+        rates = [t["avg_rate"] for t in trains if t.get("avg_rate") is not None]
+        return {
+            "line": str(line_number),
+            "station": station,
+            "avg_congestion_rate": round(sum(rates) / len(rates), 1) if rates else None,
+            "trains": trains,
+            "updated_at": data.get("updated_at"),
+            "note": "도착 예정 열차의 칸 혼잡도 평균으로, 승강장 대기인원 추정치입니다.",
         }
 
 

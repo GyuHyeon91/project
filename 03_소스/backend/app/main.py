@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -15,10 +15,13 @@ from pydantic import BaseModel
 import time
 
 from . import config
-from .clients import ClientError, CongestionClient, KakaoLocalClient, SeoulArrivalClient, SeoulPositionClient
+from .clients import BusPositionClient, ClientError, CongestionClient, KakaoLocalClient, SeoulArrivalClient, SeoulPositionClient
 from .config import key_status
 from .db import add_favorite, delete_favorite, list_favorites
+from .incidents import IncidentStore
 from .service import _load_graph, recommend
+
+incident_store = IncidentStore()
 
 app = FastAPI(title="교통 차질 우회 경로 비교 서비스")
 app.add_middleware(
@@ -82,6 +85,55 @@ def stations():
     }
 
 
+def _day_code(day: str) -> str:
+    from datetime import datetime
+
+    mapping = {"weekday": "DAY", "saturday": "SAT", "sunday_holiday": "END", "DAY": "DAY", "SAT": "SAT", "END": "END"}
+    if day in mapping:
+        return mapping[day]
+    weekday = datetime.now().weekday()
+    if weekday == 5:
+        return "SAT"
+    if weekday == 6:
+        return "END"
+    return "DAY"
+
+
+@app.get("/api/stations/timetable/all")
+def stations_timetable_all(day: str = "auto"):
+    graph = _load_graph()
+    code = _day_code(day)
+    return {
+        "day_code": code,
+        "available": bool(graph.timetable),
+        "stations": graph.all_station_timetables(code),
+        "message": None if graph.timetable else "실제 시간표 CSV가 없습니다. 공공데이터포털 15098251 파일을 04_데이터셋/raw/seoul_timetable.csv 에 저장하면 전체 역 운행시간이 활성화됩니다.",
+    }
+
+
+@app.get("/api/stations/{station}/timetable")
+def station_timetable(station: str, day: str = "auto", time: str | None = None):
+    from datetime import datetime
+
+    graph = _load_graph()
+    code = _day_code(day)
+    now_min = None
+    if time:
+        try:
+            hh, mm = time.split(":")[:2]
+            now_min = int(hh) * 60 + int(mm)
+        except Exception:
+            raise HTTPException(status_code=400, detail="time은 HH:MM 형식이어야 합니다.")
+    else:
+        now = datetime.now()
+        now_min = now.hour * 60 + now.minute
+    result = graph.station_timetable(station, code, now_min)
+    result["time"] = time
+    result["day"] = day
+    result["message"] = None if result["available"] else "이 역의 시간표 데이터가 없습니다. 실제 시간표 CSV를 적용하면 표시됩니다."
+    return result
+
+
 @app.get("/api/graph/mapdata")
 def graph_mapdata():
     return _load_graph().map_data()
@@ -128,6 +180,171 @@ def taxi_stands(lat: float, lng: float, radius: int = 2000):
         return {"enabled": True, "places": places}
     except ClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/incidents")
+def list_incidents():
+    incident_store.ensure_fresh(time.time(), _load_graph())
+    return {
+        "incidents": incident_store.incidents,
+        "updated_at": incident_store.updated_at,
+        "version": incident_store.version,
+        "sources": incident_store.source_status,
+    }
+
+
+@app.websocket("/ws/incidents")
+async def incidents_ws(websocket: WebSocket):
+    import asyncio
+    import json as _json
+
+    await websocket.accept()
+    context: dict = {}
+    sent_reroute_ids: set[str] = set()
+    last_version = -1
+    try:
+        incident_store.ensure_fresh(time.time(), _load_graph())
+        await websocket.send_json({
+            "type": "init",
+            "incidents": incident_store.incidents,
+            "sources": incident_store.source_status,
+            "version": incident_store.version,
+        })
+        last_version = incident_store.version
+        while True:
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+                try:
+                    context = _json.loads(raw)
+                except Exception:
+                    context = {}
+            except asyncio.TimeoutError:
+                pass
+            incident_store.ensure_fresh(time.time(), _load_graph())
+            if incident_store.version != last_version:
+                last_version = incident_store.version
+                await websocket.send_json({
+                    "type": "update",
+                    "incidents": incident_store.incidents,
+                    "sources": incident_store.source_status,
+                    "version": incident_store.version,
+                })
+            stations = context.get("route_stations") or []
+            lines = context.get("route_lines") or []
+            if stations:
+                matched = incident_store.match_route(stations, lines)
+                fresh = [m for m in matched if m["id"] not in sent_reroute_ids]
+                if fresh:
+                    for m in fresh:
+                        sent_reroute_ids.add(m["id"])
+                    disrupted = sorted({s for m in fresh for s in (m.get("matched_stations") or m.get("stations") or [])})
+                    if disrupted:
+                        payload = {
+                            "engine": context.get("engine") or "graph",
+                            "origin_station": context.get("origin_station"),
+                            "destination_station": context.get("destination_station"),
+                            "origin": context.get("origin") or {},
+                            "destination": context.get("destination") or {},
+                            "include_walk_taxi": context.get("include_walk_taxi", True),
+                            "include_weather": context.get("include_weather", True),
+                            "disrupted_stations": disrupted,
+                        }
+                        result = recommend(payload)
+                        await websocket.send_json({
+                            "type": "reroute",
+                            "incidents": fresh,
+                            "disrupted_stations": disrupted,
+                            "recommendation": result,
+                        })
+                    else:
+                        await websocket.send_json({"type": "affected", "incidents": fresh})
+    except WebSocketDisconnect:
+        return
+
+
+class MapRouteRequest(BaseModel):
+    origin: Point
+    destination: Point
+    mode: str = "walk"
+
+
+@app.post("/api/maps/route")
+def map_route(req: MapRouteRequest):
+    from .routing import get_map_route
+
+    if req.origin.lat is None or req.origin.lng is None or req.destination.lat is None or req.destination.lng is None:
+        raise HTTPException(status_code=400, detail="출발지와 도착지 좌표가 필요합니다.")
+    if req.mode not in ("walk", "drive"):
+        raise HTTPException(status_code=400, detail="mode는 walk 또는 drive만 가능합니다.")
+    return get_map_route(
+        {"lat": req.origin.lat, "lng": req.origin.lng, "label": req.origin.label},
+        {"lat": req.destination.lat, "lng": req.destination.lng, "label": req.destination.label},
+        req.mode,
+    )
+
+
+@app.get("/api/congestion/segments")
+def congestion_segments(day: str = "auto", time: str | None = None, min_rate: float = 80.0):
+    from .congestion_history import load_default_history
+
+    hist = load_default_history()
+    code = _day_code(day)
+    if not hist.loaded:
+        return {
+            "available": False,
+            "day_code": code,
+            "segments": [],
+            "message": "혼잡도 이력 파일이 없습니다. 공공데이터포털 15071311 파일을 04_데이터셋/raw/seoul_congestion.csv 에 저장하세요.",
+        }
+    graph = _load_graph()
+    edges: list[tuple[str, str, str]] = []
+    seen = set()
+    for line_name, line_data in (
+        (entry["name"], entry) for entry in graph.map_data()["lines"]
+    ):
+        for a, b in line_data.get("edges") or []:
+            key = (line_name, tuple(sorted([a, b])))
+            if key in seen:
+                continue
+            seen.add(key)
+            edges.append((line_name, a, b))
+    time_min = _parse_time_min(time)
+    segments = []
+    for seg in hist.segments_for_edges(edges, code, time_min, min_rate):
+        ca = graph.coords.get(seg["from"])
+        cb = graph.coords.get(seg["to"])
+        if ca and cb:
+            segments.append({**seg, "from_lat": ca[0], "from_lng": ca[1], "to_lat": cb[0], "to_lng": cb[1]})
+    return {"available": True, "day_code": code, "slot": f"{time_min // 60:02d}:{time_min % 60:02d}", "segments": segments}
+
+
+@app.get("/api/weather/forecast")
+def weather_forecast(lat: float, lng: float, hours: int = 12):
+    from datetime import datetime
+
+    from .weather import WeatherService
+
+    try:
+        return WeatherService().fetch_forecast_point(lat, lng, datetime.now().astimezone(), hours)
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get("/api/congestion/history/forecast")
+def congestion_history_forecast(station: str, day: str = "auto", time: str | None = None, slots: int = 6):
+    from .congestion_history import load_default_history
+
+    hist = load_default_history()
+    code = _day_code(day)
+    if not hist.loaded:
+        return {
+            "available": False,
+            "station": station,
+            "day_code": code,
+            "forecast": [],
+            "message": "혼잡도 이력 파일이 없습니다. 공공데이터포털 15071311 파일을 04_데이터셋/raw/seoul_congestion.csv 에 저장하세요.",
+        }
+    return {"available": True, **hist.forecast(station, code, _parse_time_min(time), slots)}
 
 
 @app.get("/api/weather")
@@ -189,6 +406,100 @@ def realtime_positions(lines: str = "1,2,3,4,5,6,7,8,9"):
     return data
 
 
+@app.get("/api/realtime/bus-positions")
+def realtime_bus_positions(route: str, city_code: str = "11"):
+    client = BusPositionClient()
+    if not client.enabled:
+        return {"enabled": False, "positions": [], "message": "공공데이터 서비스 키가 설정되지 않았습니다."}
+    try:
+        return {"enabled": True, "positions": client.get_bus_positions(route, city_code)}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+def _parse_time_min(value: str | None) -> int:
+    from datetime import datetime
+
+    if not value:
+        now = datetime.now()
+        return now.hour * 60 + now.minute
+    try:
+        hh, mm = value.split(":")[:2]
+        return int(hh) * 60 + int(mm)
+    except Exception:
+        raise HTTPException(status_code=400, detail="time은 HH:MM 형식이어야 합니다.")
+
+
+@app.get("/api/congestion/history")
+def congestion_history(station: str, day: str = "auto", time: str | None = None):
+    from .congestion_history import load_default_history
+
+    hist = load_default_history()
+    code = _day_code(day)
+    if not hist.loaded:
+        return {
+            "available": False,
+            "station": station,
+            "day_code": code,
+            "rows": [],
+            "message": "혼잡도 이력 파일이 없습니다. 공공데이터포털 15071311 파일을 04_데이터셋/raw/seoul_congestion.csv 에 저장하면 요일·시간·역별 혼잡도가 활성화됩니다.",
+        }
+    return {"available": True, **hist.query(station, code, _parse_time_min(time))}
+
+
+@app.get("/api/congestion/history/top")
+def congestion_history_top(day: str = "auto", time: str | None = None, limit: int = 20):
+    from .congestion_history import load_default_history
+
+    hist = load_default_history()
+    code = _day_code(day)
+    if not hist.loaded:
+        return {
+            "available": False,
+            "day_code": code,
+            "stations": [],
+            "message": "혼잡도 이력 파일이 없습니다. 공공데이터포털 15071311 파일을 04_데이터셋/raw/seoul_congestion.csv 에 저장하세요.",
+        }
+    return {
+        "available": True,
+        "day_code": code,
+        "stations": hist.top_stations(code, _parse_time_min(time), limit),
+    }
+
+
+@app.get("/api/congestion/history/map")
+def congestion_history_map(day: str = "auto", time: str | None = None):
+    from .congestion_history import load_default_history
+
+    hist = load_default_history()
+    code = _day_code(day)
+    if not hist.loaded:
+        return {
+            "available": False,
+            "day_code": code,
+            "stations": [],
+            "message": "혼잡도 이력 파일이 없습니다. 공공데이터포털 15071311 파일을 04_데이터셋/raw/seoul_congestion.csv 에 저장하세요.",
+        }
+    graph = _load_graph()
+    points = []
+    for row in hist.map_points(code, _parse_time_min(time)):
+        coords = graph.coords.get(row["station"])
+        if coords:
+            points.append({**row, "lat": coords[0], "lng": coords[1]})
+    return {"available": True, "day_code": code, "stations": points}
+
+
+@app.get("/api/realtime/congestion/station")
+def realtime_congestion_station(station: str, line: str = "2"):
+    client = CongestionClient()
+    if not client.enabled:
+        return {"enabled": False, "station": station, "line": line, "trains": [], "message": "공공데이터 서비스 키가 설정되지 않았습니다."}
+    try:
+        return {"enabled": True, **client.get_station_congestion(line, station)}
+    except ClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 @app.get("/api/realtime/congestion")
 def realtime_congestion(line: str):
     client = CongestionClient()
@@ -197,7 +508,7 @@ def realtime_congestion(line: str):
     try:
         return {"enabled": True, **client.get_congestion(line)}
     except ClientError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        return {"enabled": False, "line": line, "avg_congestion_rate": None, "message": str(exc)}
 
 
 @app.post("/api/routes/recommend")

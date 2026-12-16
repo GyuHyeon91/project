@@ -26,6 +26,21 @@ def _parse_hms(value: str) -> int | None:
         return None
 
 
+def estimate_subway_fare(distance_km: float) -> int:
+    """수도권 지하철 교통카드 기준 요금 추정.
+
+    기본요금 1,400원(10km), 10km 초과 구간은 5km당 100원,
+    50km 초과 구간은 8km당 100원을 더합니다.
+    """
+    import math as _math
+
+    if distance_km <= 10:
+        return 1400
+    if distance_km <= 50:
+        return 1400 + int(_math.ceil((distance_km - 10) / 5)) * 100
+    return 1400 + 800 + int(_math.ceil((distance_km - 50) / 8)) * 100
+
+
 def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     radius = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -44,14 +59,25 @@ class SubwayGraph:
     transfer_penalty_min: float = 5.0
     is_sample: bool = False
     coords: dict[str, tuple[float, float]] = field(default_factory=dict)
+    station_codes: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     line_colors: dict[str, str] = field(default_factory=dict)
     source_label: str = ""
+    # (station, line, day_code, direction) -> 정렬된 출발 분 목록
+    timetable: dict[tuple[str, str, str, str], list[int]] = field(default_factory=dict)
+    # (station, line, day_code, direction, train_type) -> 출발 분 목록 (express/local)
+    timetable_by_type: dict[tuple[str, str, str, str, str], list[int]] = field(default_factory=dict)
+    # (line, station_a, station_b) 정렬 쌍 -> (소요시간 분, 거리 km)
+    segment_times: dict[tuple[str, str, str], tuple[float, float]] = field(default_factory=dict)
+    segment_times_source: str = ""
 
-    def _add_station(self, line: str, station: str, lat: float | None = None, lng: float | None = None) -> None:
+    def _add_station(self, line: str, station: str, lat: float | None = None, lng: float | None = None, codes: list[str] | None = None) -> None:
         if line not in self.station_lines[station]:
             self.station_lines[station].append(line)
         if lat is not None and lng is not None and station not in self.coords:
             self.coords[station] = (float(lat), float(lng))
+        for code in codes or []:
+            if code:
+                self.station_codes[station].add(str(code))
 
     def _add_edge(self, a: tuple[str, str], b: tuple[str, str], minutes: float) -> None:
         if minutes <= 0:
@@ -111,8 +137,8 @@ class SubwayGraph:
                     continue
                 line_a = str(a.get("line") or line)
                 line_b = str(b.get("line") or line)
-                graph._add_station(line_a, name_a, a.get("lat"), a.get("lng"))
-                graph._add_station(line_b, name_b, b.get("lat"), b.get("lng"))
+                graph._add_station(line_a, name_a, a.get("lat"), a.get("lng"), [a.get("station_cd"), a.get("fr_code")])
+                graph._add_station(line_b, name_b, b.get("lat"), b.get("lng"), [b.get("station_cd"), b.get("fr_code")])
                 minutes = 2.0
                 if None not in (a.get("lat"), a.get("lng"), b.get("lat"), b.get("lng")):
                     dist = _haversine_km(float(a["lat"]), float(a["lng"]), float(b["lat"]), float(b["lng"]))
@@ -158,6 +184,7 @@ class SubwayGraph:
         간선 시간은 같은 구간을 달리는 열차들의 시간 차이 중앙값으로 계산합니다.
         """
         groups: dict[tuple, list[tuple[int, str]]] = defaultdict(list)
+        group_types: dict[tuple, str] = {}
         with open(path, newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
             for row in reader:
@@ -177,11 +204,15 @@ class SubwayGraph:
                     (row.get("주중주말") or "").strip(),
                 )
                 groups[key].append((t, station))
+                express_raw = str(row.get("급행여부") or "").strip()
+                group_types[key] = "express" if express_raw in ("1", "Y", "y", "급행", "True", "true") else "local"
 
         durations: dict[tuple[tuple[str, str], tuple[str, str]], list[float]] = defaultdict(list)
         graph = cls(transfer_walk_min=transfer_walk_min)
         graph.source_label = "timetable_csv"
         for (line, _direction, _train, _day), stops in groups.items():
+            day_code = (_day or "DAY").strip() or "DAY"
+            direction = (_direction or "").strip()
             stops = sorted(set(stops))
             ordered: list[tuple[int, str]] = []
             seen: set[str] = set()
@@ -191,6 +222,9 @@ class SubwayGraph:
                 seen.add(station)
                 ordered.append((t, station))
                 graph._add_station(line, station)
+                graph.timetable.setdefault((station, line, day_code, direction), []).append(int(t))
+                train_type = group_types.get((line, direction, _train, _day), "local")
+                graph.timetable_by_type.setdefault((station, line, day_code, direction, train_type), []).append(int(t))
             for (t1, s1), (t2, s2) in zip(ordered, ordered[1:]):
                 delta = float(t2 - t1)
                 if delta > 0:
@@ -198,8 +232,133 @@ class SubwayGraph:
 
         for (a, b), values in durations.items():
             graph._add_edge(a, b, float(statistics.median(values)))
+        for key in graph.timetable:
+            graph.timetable[key] = sorted(set(graph.timetable[key]))
+        for key in graph.timetable_by_type:
+            graph.timetable_by_type[key] = sorted(set(graph.timetable_by_type[key]))
         graph._add_transfers()
         return graph
+
+    @staticmethod
+    def _fmt_minutes(minutes: int) -> str:
+        return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+    def station_timetable(self, station: str, day_code: str = "DAY", now_min: int | None = None) -> dict:
+        rows = []
+        if self.timetable_by_type:
+            for (st, line, day, direction, train_type), times in sorted(self.timetable_by_type.items()):
+                if st != station or day != day_code or not times:
+                    continue
+                upcoming = [self._fmt_minutes(t) for t in times if now_min is None or t >= now_min][:5]
+                rows.append({
+                    "line": line,
+                    "direction": direction,
+                    "train_type": train_type,
+                    "train_type_label": "급행" if train_type == "express" else "일반",
+                    "first": self._fmt_minutes(times[0]),
+                    "last": self._fmt_minutes(times[-1]),
+                    "count": len(times),
+                    "next": upcoming,
+                })
+        else:
+            for (st, line, day, direction), times in sorted(self.timetable.items()):
+                if st != station or day != day_code or not times:
+                    continue
+                upcoming = [self._fmt_minutes(t) for t in times if now_min is None or t >= now_min][:5]
+                rows.append({
+                    "line": line,
+                    "direction": direction,
+                    "train_type": "all",
+                    "train_type_label": "미구분",
+                    "first": self._fmt_minutes(times[0]),
+                    "last": self._fmt_minutes(times[-1]),
+                    "count": len(times),
+                    "next": upcoming,
+                })
+        return {
+            "station": station,
+            "day_code": day_code,
+            "available": bool(rows),
+            "lines": rows,
+        }
+
+    def all_station_timetables(self, day_code: str = "DAY") -> list[dict]:
+        result = []
+        for station in self.station_names:
+            summary = self.station_timetable(station, day_code)
+            if not summary["available"]:
+                continue
+            firsts = [r["first"] for r in summary["lines"]]
+            lasts = [r["last"] for r in summary["lines"]]
+            result.append({
+                "station": station,
+                "lines": sorted({r["line"] for r in summary["lines"]}),
+                "train_types": sorted({r.get("train_type_label", "미구분") for r in summary["lines"]}),
+                "has_express": any(r.get("train_type") == "express" for r in summary["lines"]),
+                "first": min(firsts),
+                "last": max(lasts),
+                "count": sum(r["count"] for r in summary["lines"]),
+            })
+        return result
+
+    def apply_station_times_csv(self, path: str) -> int:
+        """서울교통공사 역간거리 및 소요시간 CSV를 적용합니다.
+
+        CSV 형식(EUC-KR): 연번, 호선, 역명, 소요시간(MM:SS), 역간거리(km), 호선별누계(km)
+        행 순서가 노선 순서이며, 각 행의 소요시간은 이전 역에서 이 역까지의 시간입니다.
+        """
+        applied = 0
+        prev_by_line: dict[str, str] = {}
+        with open(path, newline="", encoding="cp949") as f:
+            reader = csv.DictReader(f)
+            fields = reader.fieldnames or []
+            line_col = next((c for c in fields if "호선" in c), None)
+            station_col = next((c for c in fields if "역명" in c), None)
+            time_col = next((c for c in fields if "소요시간" in c or "운행시간" in c), None)
+            dist_col = next((c for c in fields if "역간거리" in c), None)
+            if not (line_col and station_col and time_col):
+                return 0
+            for row in reader:
+                raw_line = (row.get(line_col) or "").strip()
+                if not raw_line:
+                    continue
+                line = f"{raw_line}호선" if raw_line.isdigit() else raw_line
+                station = (row.get(station_col) or "").strip()
+                prev_station = prev_by_line.get(line)
+                if prev_station and station and prev_station != station:
+                    mmss = (row.get(time_col) or "").strip()
+                    minutes = None
+                    if ":" in mmss:
+                        mm, ss = mmss.split(":", 1)
+                        try:
+                            minutes = int(mm) + int(ss) / 60
+                        except ValueError:
+                            minutes = None
+                    else:
+                        try:
+                            minutes = float(mmss)
+                        except ValueError:
+                            minutes = None
+                    dist = None
+                    if dist_col:
+                        try:
+                            dist = float((row.get(dist_col) or "").strip())
+                        except ValueError:
+                            dist = None
+                    if minutes:
+                        key = (line, *sorted([prev_station, station]))
+                        self.segment_times[key] = (round(float(minutes), 2), dist or 0.0)
+                        a = (line, prev_station)
+                        b = (line, station)
+                        if a in self.edges and b in self.edges.get(a, {}):
+                            self.edges[a][b] = float(minutes)
+                            self.edges[b][a] = float(minutes)
+                            applied += 1
+                if station:
+                    prev_by_line[line] = station
+        if applied:
+            self.segment_times_source = "station_times"
+        return applied
 
     @property
     def station_names(self) -> list[str]:
@@ -326,41 +485,74 @@ class SubwayGraph:
         current_line = path[0][0]
         seg_start = path[0][1]
         seg_stations = [path[0][1]]
+        seg_minutes = 0.0
+        seg_distance = 0.0
+        seg_has_coords = True
+        seg_all_station_times = True
         transfers = 0
         walk_min = 0.0
+
+        def close_segment(to_station):
+            segments.append({
+                "mode": "SUBWAY",
+                "line": current_line,
+                "from": seg_start,
+                "to": to_station,
+                "stations": list(seg_stations),
+                "time_min": round(seg_minutes),
+                "distance_km": round(seg_distance, 2) if seg_has_coords else None,
+                "time_source": (
+                    "timetable" if self.source_label == "timetable_csv"
+                    else "station_times" if seg_all_station_times and self.segment_times
+                    else "distance_estimate"
+                ),
+            })
+
         for prev, cur in zip(path, path[1:]):
             if prev[1] == cur[1] and prev[0] != cur[0]:
                 transfers += 1
                 walk_min += self.transfer_walk_min
-                segments.append({
-                    "mode": "SUBWAY",
-                    "line": current_line,
-                    "from": seg_start,
-                    "to": prev[1],
-                    "stations": seg_stations,
-                })
+                close_segment(prev[1])
                 current_line = cur[0]
                 seg_start = cur[1]
                 seg_stations = [cur[1]]
+                seg_minutes = 0.0
+                seg_distance = 0.0
+                seg_has_coords = True
+                seg_all_station_times = True
                 continue
+            seg_minutes += self.edges.get(prev, {}).get(cur, 0.0)
+            seg_key = (current_line, *sorted([prev[1], cur[1]]))
+            if seg_key not in self.segment_times:
+                seg_all_station_times = False
+            if seg_key in self.segment_times:
+                seg_distance += self.segment_times[seg_key][1]
+            else:
+                ca = self.coords.get(prev[1])
+                cb = self.coords.get(cur[1])
+                if ca and cb:
+                    seg_distance += _haversine_km(ca[0], ca[1], cb[0], cb[1])
+                else:
+                    seg_has_coords = False
             if cur[1] != seg_stations[-1]:
                 seg_stations.append(cur[1])
-        segments.append({
-            "mode": "SUBWAY",
-            "line": current_line,
-            "from": seg_start,
-            "to": path[-1][1],
-            "stations": seg_stations,
-        })
+        close_segment(path[-1][1])
         for line, _station in path:
             if line not in lines:
                 lines.append(line)
+        total_distance = sum(s["distance_km"] or 0 for s in segments)
+        has_distance = any(s["distance_km"] is not None for s in segments)
+        fare = estimate_subway_fare(total_distance) if has_distance and total_distance > 0 else None
         return {
             "source": "own_graph_sample" if self.is_sample else "own_graph",
             "total_time_min": round(total),
             "score_min": round(total + transfers * self.transfer_penalty_min),
             "transfers": transfers,
             "walk_min": round(walk_min),
+            "distance_km": round(total_distance, 2) if has_distance else None,
+            "fare_krw": fare,
+            "fare_estimated": fare is not None,
+            "time_estimated": any(s.get("time_source") == "distance_estimate" for s in segments),
             "stations": stations,
             "lines": lines,
             "modes": ["SUBWAY"],

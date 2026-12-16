@@ -3,6 +3,7 @@ import json
 import pytest
 
 from app.clients import (
+    BusPositionClient,
     ClientError,
     CongestionClient,
     KakaoLocalClient,
@@ -27,6 +28,10 @@ def test_odsay_parse():
                          "subwayTransitCount": 1, "busTransitCount": 1},
                 "subPath": [{
                     "trafficType": 1,
+                    "sectionTime": 6,
+                    "distance": 1800,
+                    "startName": "당산",
+                    "endName": "합정",
                     "lane": [{"name": "수도권 2호선"}],
                     "passStopList": {"stations": [
                         {"stationName": "당산"}, {"stationName": "합정"},
@@ -40,6 +45,21 @@ def test_odsay_parse():
     assert routes[0]["total_time_min"] == 42
     assert routes[0]["transfers"] == 2
     assert routes[0]["stations"] == ["당산", "합정"]
+    assert routes[0]["segments"][0]["time_min"] == 6
+    assert routes[0]["segments"][0]["mode"] == "SUBWAY"
+    assert routes[0]["distance_km"] == 1.8
+
+
+def test_odsay_sends_referer_header():
+    captured = {}
+
+    def transport(method, url, headers, body):
+        captured.update(headers or {})
+        return 200, json.dumps({"result": {"path": []}}).encode("utf-8")
+
+    client = ODsayClient(api_key="k", transport=transport)
+    client.get_routes(126.9, 37.53, 126.91, 37.54)
+    assert captured.get("Referer", "").startswith("http://127.0.0.1:8000")
 
 
 def test_odsay_missing_key_fails_clearly():
@@ -81,6 +101,24 @@ def test_seoul_arrival_parse_and_error():
         bad_client.get_arrivals("강남")
 
 
+def test_bus_position_parse():
+    def transport(method, url, headers, body):
+        if "getRouteNoList" in url:
+            payload = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [
+                {"routeid": "100100001", "routeno": "542"},
+            ]}}}}
+        else:
+            payload = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [
+                {"routenm": "542", "gpslati": "37.498", "gpslong": "127.028", "vehicleno": "서울74사1234", "nodenm": "강남역"},
+            ]}}}}
+        return 200, json.dumps(payload).encode("utf-8")
+
+    client = BusPositionClient(service_key="k", transport=transport)
+    positions = client.get_bus_positions("542", "11")
+    assert positions[0]["lat"] == 37.498
+    assert positions[0]["vehicle_no"] == "서울74사1234"
+
+
 def test_kakao_keyword_search_parse():
     payload = {"documents": [{
         "place_name": "강남역", "road_address_name": "서울 강남구 강남대로 396",
@@ -114,6 +152,18 @@ def test_seoul_position_parse():
     assert len(positions) == 2
     assert positions[0]["station"] == "강남"
     assert positions[0]["train_no"] == "2041"
+
+
+def test_station_congestion_parse():
+    payload = {"response": {"body": {"items": {"item": [
+        {"curStnNm": "강남", "nxtStnNm": "역삼", "trnNo": "2041", "car1CongestionRate": 120, "car2CongestionRate": 140},
+        {"curStnNm": "교대", "nxtStnNm": "강남", "trnNo": "2043", "car1CongestionRate": 80},
+    ]}}}}
+    client = CongestionClient(service_key="k", transport=_json_transport(payload))
+    info = client.get_station_congestion("2", "강남")
+    assert info["avg_congestion_rate"] == 105.0
+    assert len(info["trains"]) == 2
+    assert info["trains"][0]["train_no"] == "2041"
 
 
 def test_congestion_parse_average():

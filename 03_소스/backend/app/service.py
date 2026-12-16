@@ -29,7 +29,7 @@ from .metrics import (
     traffic_coverage,
     traffic_label_from_speed,
 )
-from .sample_graph import build_sample_graph
+from .congestion_history import load_default_history
 from .weather import WeatherService, apply_weather_penalties, build_weather_guidance
 
 _graph_cache: SubwayGraph | None = None
@@ -43,17 +43,40 @@ def _load_graph() -> SubwayGraph:
     global _graph_cache
     if _graph_cache is not None:
         return _graph_cache
-    csv_path = config.get("TIMETABLE_CSV_PATH")
+    csv_path = config.get("TIMETABLE_CSV_PATH") or str(
+        Path(config.project_root()) / "04_데이터셋" / "raw" / "seoul_timetable.csv"
+    )
     if csv_path and Path(csv_path).is_file():
         _graph_cache = SubwayGraph.from_timetable_csv(csv_path)
+        # CSV에는 좌표가 없으므로 지도 표시용 좌표는 JSON 그래프에서 빌려옵니다.
+        json_path = config.get("SEOUL_METRO_JSON_PATH") or str(
+            Path(config.project_root()) / "04_데이터셋" / "raw" / "seoul_metro_lines.json"
+        )
+        if Path(json_path).is_file():
+            try:
+                json_graph = SubwayGraph.from_line_json(json_path)
+                _graph_cache.coords = {**json_graph.coords, **_graph_cache.coords}
+                _graph_cache.line_colors = {**json_graph.line_colors, **_graph_cache.line_colors}
+            except Exception:
+                pass
         return _graph_cache
     json_path = config.get("SEOUL_METRO_JSON_PATH") or str(
         Path(config.project_root()) / "04_데이터셋" / "raw" / "seoul_metro_lines.json"
     )
     if Path(json_path).is_file():
         _graph_cache = SubwayGraph.from_line_json(json_path)
+        station_times_path = config.get("STATION_TIMES_CSV_PATH") or str(
+            Path(config.project_root()) / "04_데이터셋" / "raw" / "seoul_station_times.csv"
+        )
+        if Path(station_times_path).is_file():
+            try:
+                _graph_cache.apply_station_times_csv(station_times_path)
+            except Exception:
+                pass
         return _graph_cache
-    _graph_cache = build_sample_graph()
+    # 가상/샘플 데이터는 화면에 출력하지 않습니다. 실제 데이터가 없으면 빈 그래프로 둡니다.
+    _graph_cache = SubwayGraph()
+    _graph_cache.source_label = "none"
     return _graph_cache
 
 
@@ -180,6 +203,12 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
                     if station in (cand.get("stations") or []):
                         cand.setdefault("realtime_arrivals", {})[station] = arrivals[:2]
             except ClientError as exc:
+                message = str(exc)
+                if "ERROR-338" in message or "INFO-100" in message:
+                    warnings.append(
+                        f"실시간 도착 조회 중단: {message} (실시간 지하철 전용 인증키가 필요합니다)"
+                    )
+                    break
                 warnings.append(f"실시간 도착 조회 실패({station}): {exc}")
 
     # --- EXP-3: 혼잡도 보정 ---
@@ -197,6 +226,13 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
                 congestion_by_line[num] = info
                 add_source(f"서울교통공사 혼잡도 {num}호선")
             except ClientError as exc:
+                message = str(exc)
+                if "SERVICE_KEY_IS_NOT_REGISTERED" in message or "403" in message:
+                    warnings.append(
+                        "혼잡도 조회 중단: 등록되지 않은 서비스키입니다. "
+                        "공공데이터포털에서 서울교통공사 실시간 지하철 혼잡도 데이터 활용신청이 필요합니다."
+                    )
+                    break
                 warnings.append(f"혼잡도 조회 실패({num}호선): {exc}")
         for cand in candidates:
             rates = []
@@ -221,6 +257,23 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
                 cand["traffic_label"] = traffic_label_from_speed(cov.get("avg_speed_kmh"))
         except ClientError as exc:
             warnings.append(f"교통소통정보 조회 실패: {exc}")
+
+    # --- 요일·시간·역별 혼잡도 이력 보정 (파일이 있을 때만, 없으면 정보 없음으로 둡니다) ---
+    try:
+        history = load_default_history()
+        if history.loaded:
+            weekday = now.weekday()
+            day_code = "saturday" if weekday == 5 else "sunday_holiday" if weekday == 6 else "weekday"
+            time_min = now.hour * 60 + now.minute
+            for cand in candidates:
+                if cand.get("congestion_rate") is None and cand.get("stations"):
+                    avg = history.avg_rate_for_stations(cand["stations"], day_code, time_min)
+                    if avg is not None:
+                        cand["congestion_rate"] = avg
+                        cand["congestion_label"] = congestion_label_from_rate(avg)
+                        cand["congestion_source"] = "history_avg"
+    except Exception as exc:
+        warnings.append(f"혼잡도 이력 조회 실패: {exc}")
 
     # --- 날씨 변수 반영 ---
     weather_report = None
@@ -271,6 +324,18 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
 
     # --- 지표 계산 + 정렬 + 설명 ---
     enriched = compute_metrics(candidates, now=now, deadline=deadline, disrupted_stations=disrupted)
+    # 후보가 너무 많으면 엔진/수단 조합별로 상위 2개까지만 남겨 최대 8개로 제한합니다.
+    limited: list[dict] = []
+    signature_counts: dict[tuple, int] = {}
+    for cand in enriched:
+        signature = (cand.get("source"), tuple(sorted(set(cand.get("modes") or []))))
+        if signature_counts.get(signature, 0) >= 2:
+            continue
+        signature_counts[signature] = signature_counts.get(signature, 0) + 1
+        limited.append(cand)
+        if len(limited) >= 8:
+            break
+    enriched = limited
     explanation = explainer.explain(enriched)
     if weather_report:
         for alert in weather_report["alerts"]:

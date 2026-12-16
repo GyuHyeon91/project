@@ -50,6 +50,15 @@ def test_favorites_crud(tmp_path, monkeypatch):
     assert client.delete(f"/api/favorites/{fid}").status_code == 404
 
 
+def test_station_timetable_endpoint_shape():
+    resp = client.get("/api/stations/강남/timetable?day=weekday&time=08:00")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["station"] == "강남"
+    assert data["day_code"] == "DAY"
+    assert isinstance(data["available"], bool)
+
+
 def test_recommend_requires_pair():
     resp = client.post("/api/routes/recommend", json={"engine": "auto"})
     assert resp.status_code == 400

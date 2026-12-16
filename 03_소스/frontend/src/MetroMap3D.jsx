@@ -7,13 +7,13 @@ function makeLabelSprite(text, small = false) {
   canvas.width = 256;
   canvas.height = 64;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "rgba(8, 15, 30, 0.82)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
   ctx.beginPath();
   ctx.roundRect(6, 10, 244, 44, 12);
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.55)";
+  ctx.strokeStyle = "rgba(37,99,235,0.55)";
   ctx.stroke();
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = "#12315e";
   ctx.font = "bold 30px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -25,7 +25,7 @@ function makeLabelSprite(text, small = false) {
   return sprite;
 }
 
-export default function MetroMap3D({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], variant = "full", visibleLines = null }) {
+export default function MetroMap3D({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], variant = "full", visibleLines = null, myLocation = null, focusLocation = null, autoRotate = true, congestionPoints = [], congestionSegments = [] }) {
   const mountRef = useRef(null);
   const initRef = useRef(null);
   const routeCurveRef = useRef(null);
@@ -95,14 +95,14 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b1220);
-    scene.fog = new THREE.Fog(0x0b1220, 170, 320);
+    scene.background = new THREE.Color(0xe8f4ff);
+    scene.fog = new THREE.Fog(0xe8f4ff, 190, 340);
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
     camera.position.set(0, variant === "hero" ? 62 : 95, variant === "hero" ? 82 : 115);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.autoRotate = variant === "hero";
+    controls.autoRotate = variant === "hero" && autoRotate;
     controls.autoRotateSpeed = 0.65;
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
@@ -121,12 +121,12 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
 
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(150, 48),
-      new THREE.MeshStandardMaterial({ color: 0x0d1729, roughness: 1 })
+      new THREE.MeshStandardMaterial({ color: 0xdcebff, roughness: 1 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.4;
     scene.add(ground);
-    const grid = new THREE.GridHelper(280, 56, 0x24507d, 0x16283f);
+    const grid = new THREE.GridHelper(280, 56, 0x7fb2e5, 0xb9d7f2);
     grid.position.y = -0.2;
     grid.material.transparent = true;
     grid.material.opacity = 0.45;
@@ -210,6 +210,10 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     scene.add(trainGroup);
     const stopsGroup = new THREE.Group();
     scene.add(stopsGroup);
+    const myLocGroup = new THREE.Group();
+    scene.add(myLocGroup);
+    const congGroup = new THREE.Group();
+    scene.add(congGroup);
 
     const marker = new THREE.Mesh(
       new THREE.SphereGeometry(1.15, 18, 14),
@@ -220,7 +224,7 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
 
     initRef.current = {
       scene, camera, renderer, controls,
-      regularMesh, transferMesh, routeGroup, trainGroup, stopsGroup, marker, selectedMarker,
+      regularMesh, transferMesh, routeGroup, trainGroup, stopsGroup, myLocGroup, congGroup, marker, selectedMarker,
     };
 
     const raycaster = new THREE.Raycaster();
@@ -338,8 +342,7 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     const geo = new THREE.BoxGeometry(1.7, 1.1, 1.7);
     const mat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 1.1 });
     (trains || []).forEach((t) => {
-      if (!t.station) return;
-      const p = projection(t.station);
+      const p = t.lat && t.lng ? projectionByCoords(t.lat, t.lng) : t.station ? projection(t.station) : null;
       if (!p) return;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(p.x, 1.6, p.z);
@@ -383,6 +386,107 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
       group.add(mesh);
     });
   }, [busStops, taxiStands, projection, data, mode]);
+
+  useEffect(() => {
+    const init = initRef.current;
+    if (!init) return;
+    const group = init.myLocGroup;
+    while (group.children.length) {
+      const child = group.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+      group.remove(child);
+    }
+    if (!myLocation?.lat) return;
+    const p = projectionByCoords(myLocation.lat, myLocation.lng);
+    if (!p) return;
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1.25, 18, 14),
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1d4ed8, emissiveIntensity: 1.6 })
+    );
+    sphere.position.set(p.x, 1.6, p.z);
+    group.add(sphere);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.35, 11, 10, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+    );
+    beam.position.set(p.x, 6.5, p.z);
+    group.add(beam);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(2.1, 0.22, 10, 40),
+      new THREE.MeshBasicMaterial({ color: 0x60a5fa })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(p.x, 0.8, p.z);
+    group.add(ring);
+  }, [myLocation, data, mode]);
+
+  useEffect(() => {
+    const init = initRef.current;
+    if (!init || !focusLocation) return;
+    const p = projectionByCoords(focusLocation.lat, focusLocation.lng);
+    if (!p) return;
+    const { camera, controls } = init;
+    const offset = camera.position.clone().sub(controls.target);
+    if (offset.length() < 0.01) offset.set(0, 70, 60);
+    offset.setLength(70);
+    controls.target.set(p.x, 0, p.z);
+    camera.position.copy(controls.target).add(offset);
+    controls.update();
+  }, [focusLocation, data, mode]);
+
+  useEffect(() => {
+    const init = initRef.current;
+    if (init) init.controls.autoRotate = variant === "hero" && autoRotate;
+  }, [autoRotate, variant]);
+
+  useEffect(() => {
+    const init = initRef.current;
+    if (!init) return;
+    const group = init.congGroup;
+    while (group.children.length) {
+      const child = group.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+      group.remove(child);
+    }
+    const up = new THREE.Vector3(0, 1, 0);
+    (congestionSegments || []).forEach((seg) => {
+      if (!seg.from_lat || !seg.to_lat) return;
+      const pa = projectionByCoords(seg.from_lat, seg.from_lng);
+      const pb = projectionByCoords(seg.to_lat, seg.to_lng);
+      if (!pa || !pb) return;
+      const rate = seg.congestion_rate || 0;
+      const color = rate >= 150 ? 0xdc2626 : rate >= 110 ? 0xea580c : rate >= 80 ? 0xd97706 : 0x16a34a;
+      const dirVec = pb.clone().sub(pa);
+      const len = dirVec.length();
+      if (len < 0.01) return;
+      const mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.55, 0.55, 1, 8),
+        new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, transparent: true, opacity: 0.9 })
+      );
+      mesh.position.copy(pa.clone().add(pb).multiplyScalar(0.5));
+      mesh.position.y = 1.1;
+      mesh.scale.set(1, len, 1);
+      mesh.quaternion.setFromUnitVectors(up, dirVec.normalize());
+      mesh.name = `${seg.line} ${seg.from}↔${seg.to} ${rate}%`;
+      group.add(mesh);
+    });
+    (congestionPoints || []).forEach((p) => {
+      if (!p.lat || !p.lng) return;
+      const pt = projectionByCoords(p.lat, p.lng);
+      if (!pt) return;
+      const rate = p.congestion_rate || 0;
+      const color = rate >= 150 ? 0xdc2626 : rate >= 110 ? 0xea580c : rate >= 80 ? 0xd97706 : 0x16a34a;
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(Math.min(0.8 + rate / 60, 2.2), 12, 10),
+        new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.7, transparent: true, opacity: 0.85 })
+      );
+      mesh.position.set(pt.x, 1.5, pt.z);
+      mesh.name = `${p.station} ${rate}%`;
+      group.add(mesh);
+    });
+  }, [congestionPoints, congestionSegments, data, mode]);
 
   const zoomBy = (factor) => {
     const init = initRef.current;

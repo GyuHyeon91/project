@@ -78,6 +78,22 @@ def _to_float(value) -> float | None:
 PTY_LABELS = {0: "없음", 1: "비", 2: "비/눈", 3: "눈", 4: "소나기"}
 
 
+def _condition_from_pty_sky(pty, sky):
+    if pty == 1:
+        return "비"
+    if pty == 2:
+        return "비/눈"
+    if pty == 3:
+        return "눈"
+    if pty == 4:
+        return "소나기"
+    if str(sky) == "3":
+        return "구름많음"
+    if str(sky) == "4":
+        return "흐림"
+    return "맑음"
+
+
 class KMAWeatherClient:
     """기상청 단기예보 조회서비스."""
 
@@ -149,6 +165,59 @@ class KMAWeatherClient:
         }
 
 
+    def fetch_forecast(self, lat: float, lng: float, now: datetime, hours: int = 12) -> list[dict]:
+        import urllib.parse as _up
+
+        nx, ny = latlng_to_grid(lat, lng)
+        base_date, base_time = _latest_base(now)
+        params = {
+            "serviceKey": self.service_key,
+            "pageNo": 1,
+            "numOfRows": 300,
+            "dataType": "JSON",
+            "base_date": base_date,
+            "base_time": base_time,
+            "nx": nx,
+            "ny": ny,
+        }
+        url = self.BASE + "?" + _up.urlencode(params)
+        try:
+            status, raw = self.transport("GET", url, {}, None)
+        except Exception as exc:
+            raise ClientError(f"기상청 요청 실패: {exc}") from exc
+        if status >= 400:
+            raise ClientError(f"기상청 HTTP {status}")
+        data = json.loads(raw.decode("utf-8"))
+        response = data.get("response") or {}
+        header = response.get("header") or {}
+        if str(header.get("resultCode")) != "00":
+            raise ClientError(f"기상청 오류 {header.get('resultCode')}: {header.get('resultMsg')}")
+        items = ((response.get("body") or {}).get("items") or {}).get("item") or []
+        now_key = now.strftime("%Y%m%d%H")
+        slots: dict[str, dict] = {}
+        for item in items:
+            key = f"{item.get('fcstDate')}{item.get('fcstTime')}"
+            if key[:10] < now_key:
+                continue
+            slots.setdefault(key, {})[item.get("category")] = item.get("fcstValue")
+        result = []
+        for key in sorted(slots)[:hours]:
+            slot = slots[key]
+            result.append({
+                "time": f"{key[:4]}-{key[4:6]}-{key[6:8]}T{key[8:10]}:00",
+                "temp_c": _to_float(slot.get("TMP")),
+                "condition": _condition_from_pty_sky(_to_float(slot.get("PTY")), slot.get("SKY")),
+                "precip_prob_pct": _to_float(slot.get("POP")),
+                "precip_mm": _to_float(slot.get("PCP")),
+                "snow_cm": _to_float(slot.get("SNO")),
+                "humidity_pct": _to_float(slot.get("REH")),
+                "wind_ms": _to_float(slot.get("WSD")),
+            })
+        return result
+
+
+
+
 WMO_LABELS = {
     0: "맑음", 1: "대체로 맑음", 2: "부분적 흐림", 3: "흐림",
     45: "안개", 48: "성에 안개",
@@ -216,6 +285,48 @@ class OpenMeteoClient:
         }
 
 
+    def fetch_forecast(self, lat: float, lng: float, now: datetime, hours: int = 12) -> list[dict]:
+        import urllib.parse as _up
+
+        params = {
+            "latitude": lat,
+            "longitude": lng,
+            "hourly": "temperature_2m,weather_code,precipitation_probability,precipitation,snowfall,relative_humidity_2m,wind_speed_10m",
+            "forecast_days": 2,
+            "timezone": "Asia/Seoul",
+        }
+        url = self.BASE + "?" + _up.urlencode(params)
+        try:
+            status, raw = self.transport("GET", url, {}, None)
+        except Exception as exc:
+            raise ClientError(f"Open-Meteo 요청 실패: {exc}") from exc
+        if status >= 400:
+            raise ClientError(f"Open-Meteo HTTP {status}")
+        data = json.loads(raw.decode("utf-8"))
+        hourly = data.get("hourly") or {}
+        times = hourly.get("time") or []
+        now_key = now.strftime("%Y-%m-%dT%H")
+        result = []
+        for i, t in enumerate(times):
+            if str(t)[:13] < now_key:
+                continue
+            code = (hourly.get("weather_code") or [None] * len(times))[i]
+            result.append({
+                "time": t,
+                "temp_c": _to_float((hourly.get("temperature_2m") or [None] * len(times))[i]),
+                "condition": WMO_LABELS.get(code, f"날씨 코드 {code}"),
+                "weather_code": code,
+                "precip_prob_pct": _to_float((hourly.get("precipitation_probability") or [None] * len(times))[i]),
+                "precip_mm": _to_float((hourly.get("precipitation") or [None] * len(times))[i]),
+                "snow_cm": _to_float((hourly.get("snowfall") or [None] * len(times))[i]),
+                "humidity_pct": _to_float((hourly.get("relative_humidity_2m") or [None] * len(times))[i]),
+                "wind_ms": _to_float((hourly.get("wind_speed_10m") or [None] * len(times))[i]),
+            })
+            if len(result) >= hours:
+                break
+        return result
+
+
 class WeatherService:
     """기상청 우선, 실패하면 Open-Meteo로 대체합니다."""
 
@@ -234,6 +345,19 @@ class WeatherService:
         if errors:
             result["fallback_from"] = errors[0]
         return result
+
+    def fetch_forecast_point(self, lat: float, lng: float, now: datetime, hours: int = 12) -> dict:
+        """시간별 날씨 예측. 기상청 우선, 실패하면 Open-Meteo로 대체합니다."""
+        errors = []
+        if self.kma.enabled:
+            try:
+                forecast = self.kma.fetch_forecast(lat, lng, now, hours)
+                if forecast:
+                    return {"source": "kma_vilage_fcst", "forecast": forecast}
+            except Exception as exc:
+                errors.append(str(exc))
+        forecast = self.openmeteo.fetch_forecast(lat, lng, now, hours)
+        return {"source": "open_meteo", "forecast": forecast, **({"fallback_from": errors[0]} if errors else {})}
 
 
 def _is_rain(w: dict) -> bool:
