@@ -386,11 +386,13 @@ class SubwayGraph:
         end_station: str,
         banned_nodes: set[tuple[str, str]] | None = None,
         banned_edges: set[tuple[tuple[str, str], tuple[str, str]]] | None = None,
+        banned_lines: set[str] | None = None,
+        banned_station_names: set[str] | None = None,
     ) -> tuple[list[tuple[str, str]], float] | None:
         banned_nodes = banned_nodes or set()
         banned_edges = banned_edges or set()
-        if start_node in banned_nodes:
-            return None
+        banned_lines = banned_lines or set()
+        banned_station_names = banned_station_names or set()
         dist: dict[tuple[str, str], float] = {start_node: 0.0}
         prev: dict[tuple[str, str], tuple[str, str]] = {}
         heap: list[tuple[float, tuple[str, str]]] = [(0.0, start_node)]
@@ -403,7 +405,11 @@ class SubwayGraph:
                 found = node
                 break
             for nxt in self.edges.get(node, {}):
-                if nxt in banned_nodes:
+                if nxt in banned_nodes or node in banned_nodes:
+                    continue
+                if nxt[0] in banned_lines or node[0] in banned_lines:
+                    continue
+                if (nxt[1] in banned_station_names and nxt[1] != end_station) or (node[1] in banned_station_names and node[1] != start_node[1]):
                     continue
                 if (node, nxt) in banned_edges:
                     continue
@@ -418,31 +424,37 @@ class SubwayGraph:
         while path[-1] in prev:
             path.append(prev[path[-1]])
         path.reverse()
+        if any(n[0] in banned_lines for n in path):
+            return None
+        if any(n[1] in banned_station_names and n[1] not in (start_node[1], end_station) for n in path):
+            return None
         return path, dist[found]
 
     def _shortest_path(
         self, start: str, end: str,
         banned_nodes: set[tuple[str, str]] | None = None,
         banned_edges: set[tuple[tuple[str, str], tuple[str, str]]] | None = None,
+        banned_lines: set[str] | None = None,
+        banned_station_names: set[str] | None = None,
     ) -> tuple[list[tuple[str, str]], float] | None:
         if start not in self.station_lines or end not in self.station_lines:
             return None
         best = None
         for line in self.station_lines[start]:
-            got = self._dijkstra_from((line, start), end, banned_nodes, banned_edges)
+            if banned_lines and line in banned_lines:
+                continue
+            got = self._dijkstra_from((line, start), end, banned_nodes, banned_edges, banned_lines=banned_lines, banned_station_names=banned_station_names)
             if got and (best is None or got[1] < best[1]):
                 best = got
         return best
 
-    def find_routes(self, start: str, end: str, k: int = 3) -> list[dict]:
-        """Yen 알고리즘으로 비용 기준 상위 k개 경로를 반환합니다.
-
-        비용은 이동 시간 + 환승 패널티(기본 5분)입니다. 직접 노선처럼 환승이 없는
-        경로가 대안으로 함께 나오도록 하기 위한 것입니다.
-        """
+    def find_routes(self, start: str, end: str, k: int = 3, disrupted_stations: list[str] | None = None, disrupted_lines: list[str] | None = None) -> list[dict]:
+        """Yen 알고리즘으로 비용 기준 상위 k개 경로를 반환합니다."""
         if start == end:
             raise ValueError("출발역과 도착역이 같습니다.")
-        first = self._shortest_path(start, end)
+        banned_lines = {str(x).strip() for x in (disrupted_lines or []) if str(x).strip()}
+        banned_station_names = {str(x).strip() for x in (disrupted_stations or []) if str(x).strip() and str(x).strip() not in (start, end)}
+        first = self._shortest_path(start, end, banned_lines=banned_lines, banned_station_names=banned_station_names)
         if first is None:
             return []
         accepted: list[list[tuple[str, str]]] = [first[0]]
@@ -459,12 +471,16 @@ class SubwayGraph:
                     if len(path) > i + 1 and path[: i + 1] == root_path:
                         banned_edges.add((path[i], path[i + 1]))
                 banned_nodes = set(root_path[:-1])
-                spur = self._dijkstra_from(spur_node, end, banned_nodes, banned_edges)
+                spur = self._dijkstra_from(spur_node, end, banned_nodes, banned_edges, banned_lines=banned_lines, banned_station_names=banned_station_names)
                 if spur is None:
                     continue
                 total_path = root_path[:-1] + spur[0]
                 signature = tuple(total_path)
                 if signature in seen:
+                    continue
+                if any(n[0] in banned_lines for n in total_path):
+                    continue
+                if any(n[1] in banned_station_names and n[1] not in (start, end) for n in total_path):
                     continue
                 seen.add(signature)
                 candidates.append((self._path_cost(total_path), total_path))

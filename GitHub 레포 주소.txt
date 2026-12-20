@@ -1,0 +1,6 @@
+[GitHub 저장소]
+- Repository URL: (TBD - GitHub 업로드 후 입력)
+- Branch: main
+- 포함 내용: 소스코드(03_소스), 문서(05_문서), 데이터셋(04_데이터셋), 배포설정(Dockerfile/render.yaml/railway.json), README/DEPLOY
+
+※ GitHub 미연결 상태이면 먼저 원격 저장소 생성 후 push 필요.

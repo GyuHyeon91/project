@@ -52,6 +52,10 @@ function loadJson(url, options) {
 
 export default function App() {
   const [tab, setTab] = useState("search");
+  const [showGuide, setShowGuide] = useState(() => {
+    try { return localStorage.getItem("np_guide_dismissed") !== "1"; } catch { return true; }
+  });
+  const [dontShowGuideAgain, setDontShowGuideAgain] = useState(false);
   const [stations, setStations] = useState([]);
   const [stationDetails, setStationDetails] = useState({});
   const [graphSource, setGraphSource] = useState("");
@@ -66,6 +70,8 @@ export default function App() {
   const [destLng, setDestLng] = useState("");
   const [deadline, setDeadline] = useState("");
   const [disrupted, setDisrupted] = useState("");
+  const [disruptedLines, setDisruptedLines] = useState("");
+  const [disruptedModes, setDisruptedModes] = useState("");
   const [includeModes, setIncludeModes] = useState(true);
   const [includeWeather, setIncludeWeather] = useState(true);
   const [cityWeather, setCityWeather] = useState(null);
@@ -95,6 +101,7 @@ export default function App() {
   const [trainPositions, setTrainPositions] = useState([]);
   const [busRouteInput, setBusRouteInput] = useState("542");
   const [busPositions, setBusPositions] = useState([]);
+  const [busCandidates, setBusCandidates] = useState([]);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [ttStation, setTtStation] = useState("");
   const [ttDay, setTtDay] = useState("weekday");
@@ -122,6 +129,7 @@ export default function App() {
   const [navActive, setNavActive] = useState(false);
   const [navVoice, setNavVoice] = useState(true);
   const [navInfo, setNavInfo] = useState(null);
+  const [showRouteBrief, setShowRouteBrief] = useState(false);
   const navStartRef = useRef(0);
   const lastAnnIdxRef = useRef(-1);
   const lastRerouteRef = useRef(0);
@@ -131,6 +139,14 @@ export default function App() {
   const [mapRouteMsg, setMapRouteMsg] = useState("");
   const [mapWhen, setMapWhen] = useState("");
   const [mapWeatherPoints, setMapWeatherPoints] = useState([]);
+  const [forecastPoints, setForecastPoints] = useState([]);
+  const [forecastSource, setForecastSource] = useState("");
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [congestionMap, setCongestionMap] = useState(null);
+  const [adminDong, setAdminDong] = useState(null);
+  const [showUnifiedLayer, setShowUnifiedLayer] = useState(true);
+  const [indoorData, setIndoorData] = useState(null);
+  const [mobileMode, setMobileMode] = useState(() => window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
   const [mapCongPoints, setMapCongPoints] = useState([]);
   const [congSegments, setCongSegments] = useState([]);
   const [mapLayerMsg, setMapLayerMsg] = useState("");
@@ -160,6 +176,20 @@ export default function App() {
   const [rtCongData, setRtCongData] = useState(null);
 
   useEffect(() => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude, heading: pos.coords.heading, accuracy: pos.coords.accuracy };
+        setMyLocation(next);
+        setOriginLat(String(next.lat));
+        setOriginLng(String(next.lng));
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }, []);
+
+  useEffect(() => {
     loadJson("/api/stations")
       .then((data) => {
         setStations(data.stations || []);
@@ -186,6 +216,23 @@ export default function App() {
         .catch(() => setError("지도 데이터를 불러오지 못했습니다."));
     }
   }, [tab, mapData]);
+
+  useEffect(() => {
+    if (tab === "map" || tab === "search") {
+      loadMapWeatherCongestion();
+      loadUnifiedCongestion();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  useEffect(() => {
+    if (!selectedStation) { setIndoorData(null); return; }
+    let cancelled = false;
+    loadJson(`/api/stations/${encodeURIComponent(selectedStation)}/indoor`)
+      .then((d) => { if (!cancelled) setIndoorData(d); })
+      .catch((e) => { if (!cancelled) setIndoorData({ available:false, station:selectedStation, message:e.message }); });
+    return () => { cancelled = true; };
+  }, [selectedStation]);
 
   function useGps() {
     if (!navigator.geolocation) {
@@ -364,6 +411,8 @@ export default function App() {
       },
       deadline: deadline || undefined,
       disrupted_stations: overrideDisrupted ?? disrupted.split(",").map((s) => s.trim()).filter(Boolean),
+      disrupted_lines: (overrides.disruptedLines ?? disruptedLines).split(",").map((s) => s.trim()).filter(Boolean),
+      disrupted_modes: (overrides.disruptedModes ?? disruptedModes).split(",").map((s) => s.trim()).filter(Boolean),
       include_walk_taxi: includeModes,
       include_weather: includeWeather,
     };
@@ -374,6 +423,7 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       setResult(data);
+      setShowRouteBrief(true);
       setTab("search");
     } catch (e) {
       setError(e.message || "백엔드에 연결하지 못했습니다.");
@@ -469,9 +519,16 @@ export default function App() {
             );
             if (affected.length) {
               affected.forEach((i) => reroutedRef.current.add(i.id));
-              const disrupted = [...new Set(affected.flatMap((i) => i.stations || []))];
-              setAlarmNotice(`이동 경로에 영향을 주는 알림을 받아 대안 경로를 다시 추천했습니다: ${affected.map((i) => i.title).join(", ")}`);
-              search(disrupted);
+              if (affected.length) {
+              affected.forEach((i) => reroutedRef.current.add(i.id));
+              const disruptedNow = [...new Set(affected.flatMap((i) => i.stations || []))];
+              const disruptedLinesNow = [...new Set(affected.flatMap((i) => i.lines || (i.line ? [i.line] : [])).filter(Boolean))];
+              const disruptedModesNow = [...new Set(affected.flatMap((i) => i.modes || (i.mode ? [i.mode] : [])).filter(Boolean))];
+              if (disruptedLinesNow.length) setDisruptedLines((prev) => [...new Set([...String(prev||"").split(",").map((s)=>s.trim()).filter(Boolean), ...disruptedLinesNow])].join(","));
+              if (disruptedModesNow.length) setDisruptedModes((prev) => [...new Set([...String(prev||"").split(",").map((s)=>s.trim()).filter(Boolean), ...disruptedModesNow])].join(","));
+              setAlarmNotice(`자동 감지된 사고/통제 알림으로 경로를 다시 추천합니다: ${affected.map((i) => i.title).join(", ")}`);
+              search(disruptedNow, { disruptedLines: disruptedLinesNow.join(","), disruptedModes: disruptedModesNow.join(",") });
+            }
             }
           }
         } catch {}
@@ -565,6 +622,24 @@ export default function App() {
     }
   }
 
+  async function loadUnifiedCongestion() {
+    try {
+      const center = (originLat && originLng)
+        ? { lat: Number(originLat), lng: Number(originLng) }
+        : (myLocation?.lat ? { lat: myLocation.lat, lng: myLocation.lng } : { lat: 37.5665, lng: 126.978 });
+      const data = await loadJson(`/api/congestion/map?lat=${center.lat}&lng=${center.lng}&lines=1,2,3,4,5,6,7,8,9&include_weather=true&include_incidents=true`);
+      setCongestionMap(data);
+    } catch (e) {
+      setCongestionMap({ error: e.message, layers: {} });
+    }
+    try {
+      const g = await loadJson('/api/map/admin-dong');
+      setAdminDong(g);
+    } catch (e) {
+      setAdminDong({ available: false, message: e.message, geojson: null });
+    }
+  }
+
   async function loadMapWeatherCongestion() {
     const when = mapWhen ? new Date(mapWhen) : new Date();
     const day = when.getDay() === 0 ? "sunday_holiday" : when.getDay() === 6 ? "saturday" : "weekday";
@@ -586,6 +661,17 @@ export default function App() {
       }
     }
     setMapWeatherPoints(weatherPoints);
+
+    // 일기예보 (선택 지점/출발지 기준 실제 API)
+    try {
+      const fp = points[0] || { lat: 37.4979, lng: 127.0276, label: "강남" };
+      const f = await loadJson(`/api/weather/forecast?lat=${fp.lat}&lng=${fp.lng}&hours=8`);
+      setForecastPoints(Array.isArray(f?.forecast) ? f.forecast.slice(0, 8) : []);
+      setForecastSource(f?.source || "");
+    } catch (_) {
+      setForecastPoints([]);
+      setForecastSource("");
+    }
 
     let fcCount = 0;
     if (layerFcWeather) {
@@ -817,18 +903,25 @@ export default function App() {
     }
   }
 
-  async function loadBusPositions() {
-    const route = busRouteInput.trim();
+  async function loadBusPositions(routeOverride) {
+    const route = String(routeOverride ?? busRouteInput).trim();
     if (!route) return;
     try {
       const data = await loadJson(`/api/realtime/bus-positions?route=${encodeURIComponent(route)}&city_code=11`);
       if (data.enabled) {
         setBusPositions(data.positions || []);
-        setStopMessage(`버스 ${route}번 ${data.positions?.length || 0}대 위치를 불러왔습니다.`);
+        setBusCandidates(data.candidates || []);
+        if ((data.candidates || []).length > 0) {
+          setStopMessage(data.message || `노선 ${route} 후보를 선택하세요.`);
+        } else {
+          setStopMessage(`버스 ${route}의 ${ (data.positions || []).length }대 위치를 불러왔습니다.`);
+        }
       } else {
+        setBusCandidates([]);
         setStopMessage(data.message || "버스 위치를 불러올 수 없습니다.");
       }
     } catch (e) {
+      setBusCandidates([]);
       setStopMessage(e.message);
     }
   }
@@ -936,58 +1029,223 @@ export default function App() {
   const simTotal = simRoute?.total_time_min || 0;
   const simElapsed = Math.round(simProgress * simTotal);
   let simCurrentSeg = simSegments[0] || null;
+  let simSegProgress = 0;
   {
     let acc = 0;
     for (const seg of simSegments) {
       const d = seg.time_min ?? (simTotal / Math.max(simSegments.length, 1));
       if (simElapsed < acc + d) {
         simCurrentSeg = seg;
+        simSegProgress = d > 0 ? Math.max(0, Math.min(1, (simElapsed - acc) / d)) : 0;
         break;
       }
       acc += d;
       simCurrentSeg = seg;
+      simSegProgress = 1;
     }
   }
+
+  const simPosition = useMemo(() => {
+    if (!simRoute) return null;
+    // 경로 좌표 포인트 구성 (세그먼트의 from/to 역 좌표 기반)
+    const points = [];
+    const pushPt = (name, mode) => {
+      const st = stationDetails[name];
+      if (st && st.lat && st.lng) points.push({ lat: st.lat, lng: st.lng, name, mode });
+    };
+    for (const seg of simSegments) {
+      if (points.length === 0 && seg.from) pushPt(seg.from, seg.mode);
+      if (Array.isArray(seg.stations) && seg.stations.length > 0) {
+        for (const sn of seg.stations) pushPt(sn, seg.mode);
+      }
+      if (seg.to) pushPt(seg.to, seg.mode);
+    }
+    if (points.length < 2) {
+      // fallback: route.stations
+      for (const sn of (simRoute.stations || [])) pushPt(sn, simCurrentSeg?.mode);
+    }
+    // dedupe consecutive
+    const compact = [];
+    for (const p of points) {
+      const last = compact[compact.length - 1];
+      if (!last || last.name !== p.name) compact.push(p);
+    }
+    if (compact.length === 0) return null;
+    if (compact.length === 1) return { ...compact[0], mode: simCurrentSeg?.mode || "WALK" };
+    const total = Math.max(0.0001, simProgress) * (compact.length - 1);
+    const idx = Math.min(compact.length - 2, Math.floor(total));
+    const t = Math.max(0, Math.min(1, total - idx));
+    const a = compact[idx], b = compact[idx + 1];
+    return {
+      lat: a.lat + (b.lat - a.lat) * t,
+      lng: a.lng + (b.lng - a.lng) * t,
+      name: t < 0.5 ? a.name : b.name,
+      mode: simCurrentSeg?.mode || b.mode || a.mode || "WALK",
+    };
+  }, [simRoute, simSegments, simProgress, simCurrentSeg, stationDetails]);
 
   const navRoute = result?.routes?.find((r) => r.id === result.recommendation?.recommended_id) || result?.routes?.[0] || null;
   const selectedRoute = result?.routes?.find((r) => r.id === selectedRouteId) || navRoute;
   const selectedRouteStations = selectedRoute?.stations || [];
+  const closeGuide = (persist = dontShowGuideAgain) => {
+    if (persist) {
+      try { localStorage.setItem("np_guide_dismissed", "1"); } catch {}
+    }
+    setShowGuide(false);
+  };
 
   return (
-    <div className="app">
-      <header className="hero">
-        <h1>넥스트패스(NextPath)</h1>
-        <p>
-          <strong>새로운 경로를 탐색하여 희망의 길로 안내하다.</strong><br />다양한 변수로 교통 문제를, 여러 우회 대응방안을 자동 구성하여 시간·환승·혼잡 기준으로 비교합니다.
-          {isSample ? " 현재는 샘플 네트워크입니다." : " 실제 서울 지하철 데이터입니다."}
-        </p>
-        {health && (
-          <p className="data-badge">
-            연결된 데이터: {health.graph_is_sample ? "샘플 네트워크" : `실제 서울 지하철 (${health.graph_source})`} · 역{" "}
-            {health.graph_stations}개
-          </p>
-        )}
-        <nav className="tabs">
-          {[
-            ["search", "경로 찾기"],
-            ["lines", "노선도"],
-            ["map", "지도 전용"],
-            ["status", "데이터 상태"],
-          ].map(([key, label]) => (
-            <button key={key} className={tab === key ? "tab active" : "tab"} onClick={() => setTab(key)}>
-              {label}
-            </button>
-          ))}
-        </nav>
+    <div className={`app shell-v2 ${mobileMode ? "mobile-mode" : ""}`}>
+      {showGuide && (
+        <div className="guide-overlay" role="dialog" aria-modal="true" aria-label="NextPath 사용 안내">
+          <div className="guide-modal">
+            <div className="guide-head">
+              <div>
+                <p className="eyebrow">WELCOME TO NEXTPATH</p>
+                <h2>넥스트패스 사용 안내</h2>
+                <p className="guide-sub">처음 이용하시는 분을 위해 기본 사용 과정과 주요 기능을 안내합니다.</p>
+              </div>
+              <button type="button" className="guide-close" onClick={() => closeGuide(false)} aria-label="닫기">×</button>
+            </div>
+
+            <div className="guide-grid">
+              <section className="guide-card">
+                <div className="guide-step">1</div>
+                <h3>경로 찾기</h3>
+                <p>출발지/도착지를 검색하거나 역을 선택한 뒤 <strong>경로 추천</strong>을 누르세요. 시간·환승·요금·날씨/혼잡을 함께 비교할 수 있습니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">2</div>
+                <h3>지도/시뮬레이션 확인</h3>
+                <p>추천 경로를 선택하면 지도에 경로가 표시됩니다. <strong>경로 시뮬레이션</strong>으로 이동 흐름과 모드별 소요시간을 확인할 수 있습니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">3</div>
+                <h3>실시간 정보 확인</h3>
+                <p><strong>실시간 운행 알람</strong>, 날씨/일기예보, 혼잡도, 정류장 정보를 확인하세요. 데이터가 없으면 실제 상태(없음/권한 필요)로 표시됩니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">4</div>
+                <h3>추가 기능</h3>
+                <p>지도 레이어(날씨/혼잡/행정동), 모바일 모드, 역사 내부 안내, 음성 안내 옵션을 상황에 맞게 사용할 수 있습니다.</p>
+              </section>
+            </div>
+
+            <div className="guide-tips">
+              <span className="guide-tip">Tip. 장소 검색 후 지도 위치를 먼저 확인하세요.</span>
+              <span className="guide-tip">Tip. 통합 레이어는 실제 연동된 데이터만 표시됩니다.</span>
+              <span className="guide-tip">Tip. 실시간 위치/도착은 전용 API 키 권한이 필요할 수 있습니다.</span>
+            </div>
+
+            <div className="guide-foot">
+              <label className="guide-check">
+                <input type="checkbox" checked={dontShowGuideAgain} onChange={(e) => setDontShowGuideAgain(e.target.checked)} />
+                다시 보지 않기
+              </label>
+              <div className="guide-actions">
+                <button type="button" className="secondary" onClick={() => closeGuide(false)}>닫기</button>
+                <button type="button" className="primary" onClick={() => closeGuide(true)}>시작하기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {showRouteBrief && result && (() => {
+        const recRoute = result?.routes?.find((r) => r.id === result?.recommendation?.recommended_id) || result?.routes?.[0] || null;
+        const rec = result?.recommendation || {};
+        const explain = rec.llm_explanation || rec.explanation || {};
+        const caveats = rec.caveats || [];
+        const sources = result?.sources || [];
+        return (
+          <div className="guide-overlay" role="dialog" aria-modal="true" aria-label="추천 경로 안내">
+            <div className="guide-modal" style={{maxWidth: 760}}>
+              <div className="guide-head">
+                <div>
+                  <p className="eyebrow">ROUTE BRIEF</p>
+                  <h2>추천 경로 안내</h2>
+                  <p className="guide-sub">선택된 추천 경로의 요약, 주의사항, 데이터 출처를 확인합니다.</p>
+                </div>
+                <button type="button" className="guide-close" onClick={() => setShowRouteBrief(false)} aria-label="닫기">×</button>
+              </div>
+
+              <div className="guide-card" style={{marginBottom: 14}}>
+                <h3 style={{marginTop:0}}>추천 경로: {(recRoute?.lines || []).filter(Boolean).join(", ") || recRoute?.name || "정보 없음"}</h3>
+                <p style={{margin:"8px 0"}}>추천 경로는 총 <strong>{recRoute?.total_time_min ?? "-"}분</strong>이 걸립니다.</p>
+                <p style={{margin:"8px 0"}}>환승은 <strong>{recRoute?.transfer_count ?? recRoute?.transfers ?? 0}회</strong>입니다.</p>
+                <p className="note" style={{marginTop:10}}>출발: {result?.request?.origin_station || result?.request?.origin || "-"} / 도착: {result?.request?.destination_station || result?.request?.destination || "-"}</p>
+              </div>
+
+              <div className="guide-grid" style={{gridTemplateColumns:"repeat(2,minmax(0,1fr))"}}>
+                <section className="guide-card">
+                  <h3 style={{marginTop:0}}>주의사항</h3>
+                  {(caveats.length > 0 || (result?.warnings || []).length > 0) ? (
+                    <ul style={{margin:0, paddingLeft:18, color:"#56708f", lineHeight:1.7}}>
+                      {caveats.map((c, i) => <li key={`c-${i}`}>{c}</li>)}
+                      {(result?.warnings || []).map((w, i) => <li key={`w-${i}`}>{w}</li>)}
+                    </ul>
+                  ) : <p className="note" style={{margin:0}}>주의사항 없음</p>}
+                </section>
+                <section className="guide-card">
+                  <h3 style={{marginTop:0}}>데이터 출처</h3>
+                  <p className="note" style={{marginTop:0}}>설명 방식: {explain.method || rec.method || "-"} · 그래프 출처: {result?.graph_source || "-"}</p>
+                  {sources.length ? (
+                    <ul style={{margin:0, paddingLeft:18, color:"#56708f", lineHeight:1.7}}>
+                      {sources.map((s, i) => <li key={i}>{s.name} — {s.fetched_at || "-"}</li>)}
+                    </ul>
+                  ) : <p className="note" style={{margin:0}}>출처 정보 없음</p>}
+                </section>
+              </div>
+
+              <div className="guide-foot">
+                <span className="note">실제 계산/조회 결과 기반 안내입니다.</span>
+                <div className="guide-actions">
+                  <button type="button" className="primary" onClick={() => setShowRouteBrief(false)}>확인</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      <header className="hero topbar-v2">
+        <div className="brand-block">
+          <div className="brand-mark">NP</div>
+          <div className="brand-copy">
+            <p className="eyebrow">SMART ROUTE DASHBOARD</p>
+            <h1>넥스트패스 <span className="brand-en">(NextPath)</span></h1>
+            <p className="brand-tagline">새로운 경로를 탐색하여 희망의 길로 안내하다</p>
+          </div>
+        </div>
+        <div className="topbar-side">
+          {health && (
+            <div style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
+            <button type="button" className="secondary" onClick={() => setMobileMode(v=>!v)}>{mobileMode ? "데스크톱 모드" : "모바일 모드"}</button>
+            <p className="data-badge">
+              {health.graph_is_sample ? "샘플 네트워크" : `실제 노선 데이터 ${health.graph_stations}개 역`}
+            </p>
+          </div>
+          )}
+          <nav className="tabs">
+            {[
+              ["search", "경로 찾기"],
+              ["lines", "노선도"],
+              ["map", "지도 전용"],
+              ["status", "데이터 상태"],
+            ].map(([key, label]) => (
+              <button key={key} className={tab === key ? "tab active" : "tab"} onClick={() => setTab(key)}>
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
       </header>
 
-      <main className="page">
+      <main className="page page-v2">
         {stationList}
         {error && <p className="error box">{error}</p>}
 
         {tab === "search" && (
-          <>
-            <section className="hero3d-card">
+          <div className="workspace-bento">
+            <section className="hero3d-card bento-hero">
               <div className="hero3d-head">
                 <div>
                   <h2>실시간 노선 네트워크</h2>
@@ -1003,40 +1261,89 @@ export default function App() {
                   selected={selectedStation}
                   onSelect={setSelectedStation}
                   mode="center"
-                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc}
+                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
                   showAllLabels={showAllLabels}
                   busStops={showBus ? busStops : []}
                   taxiStands={showTaxi ? taxiStands : []}
-                  variant="hero" autoRotate={heroRotate} congestionPoints={mapCongPoints} congestionSegments={congSegments}
+                  variant="hero" autoRotate={heroRotate} congestionPoints={mapCongPoints} congestionSegments={congSegments} adminDongGeojson={showUnifiedLayer && adminDong?.available ? adminDong.geojson : null}
                 />
               ) : (
                 <p className="note">3D 노선도를 불러오는 중...</p>
               )}
-            </section>
 
-            <section className="card incident-panel">
-              <h2>실시간 운행 알람</h2>
-              <p className="note">
-                {incidentSources?.seoul_metro_ntce?.ok
-                  ? `운행 알림 ${incidents.length}건 · ${incidentSources.seoul_metro_ntce.message}`
-                  : `알림 소스 상태: ${incidentSources?.seoul_metro_ntce?.message || "연결 중..."}`}
-              </p>
-              {alarmNotice && <div className="weather-alert level-high"><strong>경로 영향</strong><span>{alarmNotice}</span></div>}
-              {incidents.length === 0 ? (
-                <p className="note">현재 활성 알림이 없습니다. 사고·지연이 발생하면 여기에 실시간으로 표시됩니다.</p>
-              ) : (
-                incidents.slice(0, 5).map((inc) => (
-                  <div key={inc.id} className={`weather-alert ${/사고|중단/.test(inc.title || "") ? "level-high" : /지연/.test(inc.title || "") ? "level-warning" : "level-info"}`}>
-                    <strong>{inc.title || "운행 알림"}</strong>
-                    <span>
-                      {inc.message || ""} {(inc.lines || []).join(" · ")} {(inc.stations || []).join(", ")}
-                    </span>
+                        </section>
+
+            <section className="card incident-panel bento-incident alarm-3d">
+              <div className="alarm3d-head">
+                <div>
+                  <p className="eyebrow">REALTIME INCIDENT MONITOR</p>
+                  <h2>실시간 운행 알람</h2>
+                  <p className="note">실제 알림 소스 상태와 활성 알림만 표시합니다.</p>
+                </div>
+                <div className={`alarm-live-pill ${incidentSources?.seoul_metro_ntce?.ok ? "ok" : "warn"}`}>
+                  <span className="alarm-live-dot" />
+                  {incidentSources?.seoul_metro_ntce?.ok ? "LIVE" : "SOURCE CHECK"}
+                </div>
+              </div>
+
+              <div className="alarm-kpis">
+                <div className="alarm-kpi">
+                  <span className="alarm-kpi-label">활성 알림</span>
+                  <strong className="alarm-kpi-value">{incidents.length}</strong>
+                </div>
+                <div className="alarm-kpi">
+                  <span className="alarm-kpi-label">데이터 소스</span>
+                  <strong className="alarm-kpi-value small">{incidentSources?.seoul_metro_ntce?.ok ? "정상" : "점검 필요"}</strong>
+                </div>
+                <div className="alarm-kpi">
+                  <span className="alarm-kpi-label">마지막 확인</span>
+                  <strong className="alarm-kpi-value small">{new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}</strong>
+                </div>
+              </div>
+
+              <div className="alarm-source-bar">
+                <span className="alarm-source-name">서울교통공사 지하철알림정보</span>
+                <span className="alarm-source-msg">{incidentSources?.seoul_metro_ntce?.message || "상태 확인 중..."}</span>
+              </div>
+
+              {alarmNotice && <div className="weather-alert level-high"><strong>경로 알림</strong><span>{alarmNotice}</span></div>}
+
+              <div className="alarm-timeline">
+                {incidents.length === 0 ? (
+                  <div className="alarm-empty-3d">
+                    <div className="alarm-empty-orb" />
+                    <div>
+                      <strong>현재 활성 알림 없음</strong>
+                      <p className="note">실시간 소스에서 사고/지연 알림이 들어오면 이 영역에 즉시 표시됩니다.</p>
+                    </div>
                   </div>
-                ))
-              )}
+                ) : (
+                  incidents.slice(0, 20).map((inc, idx) => {
+                    const level = /중단|사고|화재/.test(inc.title || "") ? "level-high" : /지연|주의/.test(inc.title || "") ? "level-warning" : "level-info";
+                    return (
+                      <div key={inc.id} className={`alarm-item-3d ${level}`}>
+                        <div className="alarm-item-rail"><span className="alarm-item-dot" /> {idx < Math.min(incidents.length, 20) - 1 && <span className="alarm-item-line" />}</div>
+                        <div className="alarm-item-body">
+                          <div className="alarm-item-top">
+                            <strong>{inc.title || "운행 알림"}</strong>
+                            <span className="alarm-item-time">{inc.occurred_at ? new Date(inc.occurred_at).toLocaleString("ko-KR", { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" }) : "시간 정보 없음"}</span>
+                          </div>
+                          <p>{inc.message || "상세 내용 없음"}</p>
+                          <div className="alarm-item-meta">
+                            {(inc.lines || []).map((l) => <span key={l} className="alarm-chip">{l}</span>)}
+                            {(inc.stations || []).slice(0,4).map((st) => <span key={st} className="alarm-chip muted">{st}</span>)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </section>
 
-            <div className="dashboard-grid"><div className="dash-side">
+            
+
+            <div className="dashboard-grid bento-main"><div className="dash-side panel-form">
 <section className="card">
               <h2>통합 검색 (역 · 주소 · 장소)</h2>
               <div className="map-controls">
@@ -1171,6 +1478,16 @@ export default function App() {
                   <input value={disrupted} onChange={(e) => setDisrupted(e.target.value)} placeholder="예: 사당,교대" />
                 </label>
               </div>
+              <div className="grid2">
+                <label>
+                  통제/중단 노선 (쉼표 구분)
+                  <input value={disruptedLines} onChange={(e) => setDisruptedLines(e.target.value)} placeholder="예: 2호선,4호선" />
+                </label>
+                <label>
+                  중단 이동수단 (쉼표 구분)
+                  <input value={disruptedModes} onChange={(e) => setDisruptedModes(e.target.value)} placeholder="예: BUS,SUBWAY" />
+                </label>
+              </div>
 
               <label className="checkline">
                 <input type="checkbox" checked={includeModes} onChange={(e) => setIncludeModes(e.target.checked)} />
@@ -1213,7 +1530,7 @@ export default function App() {
               )}
             </section>
 
-            </div><div className="dash-main">
+            </div><div className="dash-main panel-results">
 {!result && (
               <div className="data-panels">
                 <section className="card data-panel-card">
@@ -1276,7 +1593,10 @@ export default function App() {
             )}
             {result && (
               <section className="card">
-                <h2>비교 결과</h2>
+                <div style={{display:"flex", justifyContent:"space-between", gap:12, alignItems:"center", flexWrap:"wrap"}}>
+                  <h2 style={{margin:0}}>비교 결과</h2>
+                  <button type="button" className="secondary" onClick={() => setShowRouteBrief(true)}>안내 팝업 보기</button>
+                </div>
                 {(result.warnings || []).map((w, i) => (
                   <p key={i} className="warning">
                     {w}
@@ -1365,17 +1685,295 @@ export default function App() {
                       selected={selectedStation}
                       onSelect={setSelectedStation}
                       mode={mapMode}
-                      trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc}
+                      trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
                       showAllLabels={showAllLabels}
                       busStops={showBus ? busStops : []}
                       taxiStands={showTaxi ? taxiStands : []}
                       visibleLines={effectiveLines} congestionSegments={congSegments} congestionPoints={mapCongPoints}
                       weatherPoints={mapWeatherPoints}
+                      adminDongGeojson={showUnifiedLayer && adminDong?.available ? adminDong.geojson : null}
                       compact
                     />
                   </>
                 )}
-                  <div className="route-cards">
+                  <section className="card" style={{ marginBottom: 16 }}>
+            <div className="hero3d-head">
+              <div>
+                <h2>경로 지도 (실시간)</h2>
+                <p className="note">선택한 경로가 지도에 계속 표시됩니다. 경로 카드를 클릭하면 해당 경로로 바뀝니다.</p>
+              </div>
+              <div className="map-controls" style={{ margin: 0 }}>
+                <label className="checkline"><input type="checkbox" checked={layerRtWeather} onChange={(e) => setLayerRtWeather(e.target.checked)} />날씨 표시</label>
+                <button type="button" className="secondary" onClick={loadMapWeatherCongestion}>날씨/혼잡 새로고침</button>
+              </div>
+            </div>
+            {mapData ? (
+              <SubwayLeafletMap
+                data={mapData}
+                routeStations={selectedRouteStations}
+                selected={selectedStation}
+                onSelect={setSelectedStation}
+                mode={mapMode}
+                trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
+                showAllLabels={showAllLabels}
+                busStops={showBus ? busStops : []}
+                taxiStands={showTaxi ? taxiStands : []}
+                visibleLines={effectiveLines}
+                weatherPoints={layerRtWeather ? mapWeatherPoints : []}
+                congestionPoints={mapCongPoints}
+                congestionSegments={congSegments}
+                adminDongGeojson={showUnifiedLayer && adminDong?.available ? adminDong.geojson : null}
+              />
+            ) : <p className="note">지도를 불러오는 중...</p>}
+            {selectedRoute && (
+              <div className="note" style={{ marginTop: 8 }}>
+                <strong>선택 경로:</strong> {selectedRoute.name || selectedRoute.id} · {selectedRoute.total_time_min}분 · 환승 {selectedRoute.transfer_count}회 · {selectedRoute.fare_won}원
+              </div>
+            )}
+          </section>
+          {selectedRoute && (() => {
+            const segs = selectedRoute.segments || [];
+            const weatherLine = weatherSummary.length
+              ? weatherSummary.map((w) => `${w.name}: ${w.condition || "-"} ${w.temp_c ?? "-"}°C, 강수확률 ${w.precip_prob_pct ?? "-"}%`).join(" / ")
+              : "날씨 데이터 없음";
+            const congLine = rtLineSummary.length
+              ? rtLineSummary.map((r) => `${r.line}호선 ${r.rate == null ? "혼잡도 데이터 없음" : `혼잡도 ${r.rate}%`}`).join(", ")
+              : "실시간 혼잡도 데이터 없음";
+            const incidentLine = incidents.length
+              ? incidents.slice(0, 3).map((i) => `[${(i.lines||[]).join(",") || "알림"}] ${i.title || i.message || "특이사항"}`).join(" | ")
+              : (incidentSources?.seoul_metro_ntce?.ok ? "현재 특이사항 없음" : `특이사항 소스 확인 필요: ${incidentSources?.seoul_metro_ntce?.message || "상태 미확인"}`);
+            const reasons = result?.recommendation?.reasons || [];
+            const explain = result?.recommendation?.llm_explanation || result?.recommendation?.explanation || "";
+            const guidanceText = [
+              `선택 경로 ${selectedRoute.name || selectedRoute.id}. 총 ${selectedRoute.total_time_min}분, 환승 ${selectedRoute.transfer_count}회, 요금 ${selectedRoute.fare_won}원.`,
+              ...segs.map((seg, i) => `${i+1}단계 ${modeLabel(seg.mode)} ${seg.line ? seg.line + " " : ""}${seg.from || ""}에서 ${seg.to || ""}까지 ${seg.time_min ?? "-"}분, 거리 ${seg.distance_m ?? "-"}미터${seg.fare_won ? ", 요금 " + seg.fare_won + "원" : ""}.`),
+              `날씨: ${weatherLine}.`,
+              `혼잡/특이사항: ${congLine}. ${incidentLine}.`,
+              explain ? `안내: ${explain}` : "",
+            ].filter(Boolean).join(" ");
+            const speak = () => {
+              if (!("speechSynthesis" in window)) { alert("이 브라우저는 음성 안내를 지원하지 않습니다."); return; }
+              window.speechSynthesis.cancel();
+              const u = new SpeechSynthesisUtterance(guidanceText);
+              u.lang = "ko-KR";
+              u.rate = 1;
+              u.onend = () => setVoiceOn(false);
+              u.onerror = () => setVoiceOn(false);
+              window.speechSynthesis.speak(u);
+              setVoiceOn(true);
+            };
+            const stopSpeak = () => { window.speechSynthesis?.cancel(); setVoiceOn(false); };
+            return (
+              <section className="card" style={{ marginBottom: 16 }}>
+                <div className="hero3d-head">
+                  <div>
+                    <p className="eyebrow">ROUTE GUIDANCE</p>
+                    <h2 style={{ margin: 0 }}>상세 경로 안내</h2>
+                    <p className="note">선택한 경로의 단계별 이동 안내와 날씨·혼잡·특이사항을 함께 표시합니다.</p>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <label className="checkline"><input type="checkbox" checked={voiceOn} onChange={(e) => { if (e.target.checked) speak(); else stopSpeak(); }} />음성 안내(옵션)</label>
+                    <button type="button" className="secondary" onClick={voiceOn ? stopSpeak : speak}>{voiceOn ? "음성 중지" : "음성 재생"}</button>
+                  </div>
+                </div>
+
+                <div className="grid2" style={{ marginTop: 12 }}>
+                  <div>
+                    <h3 style={{ marginTop: 0 }}>단계별 이동 경로</h3>
+                    {segs.length ? segs.map((seg, i) => (
+                      <div key={i} className="segment" style={{ alignItems: "flex-start" }}>
+                        <div style={{ minWidth: 28, height: 28, borderRadius: 999, background: "#eaf6ff", color: "#1d5f99", display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 800, marginRight: 8 }}>{i+1}</div>
+                        <div>
+                          <strong>{modeLabel(seg.mode)}{seg.line ? ` · ${seg.line}` : ""}</strong>
+                          <div className="note">{seg.from || "출발"} → {seg.to || "도착"} · {seg.time_min ?? "-"}분 · {seg.distance_m ?? "-"}m{seg.fare_won ? ` · ${seg.fare_won}원` : ""}</div>
+                          {Array.isArray(seg.stations) && seg.stations.length > 0 && <div className="note">경유: {seg.stations.slice(0, 12).join(" → ")}{seg.stations.length > 12 ? " …" : ""}</div>}
+                          {seg.note && <div className="note">{seg.note}</div>}
+                        </div>
+                      </div>
+                    )) : <p className="note">세부 구간 데이터가 없습니다.</p>}
+                    {reasons.length > 0 && <p className="note" style={{ marginTop: 8 }}><strong>추천 이유:</strong> {reasons.join(" / ")}</p>}
+                  </div>
+                  <div>
+                    <h3 style={{ marginTop: 0 }}>날씨 · 혼잡 · 특이사항</h3>
+                    <div className="segment"><strong>날씨</strong> <span className="note">{weatherLine}</span></div>
+                    <div className="segment"><strong>혼잡</strong> <span className="note">{congLine}</span></div>
+                    <div className="segment"><strong>특이사항</strong> <span className="note">{incidentLine}</span></div>
+                    {explain && <div className="segment"><strong>안내 설명</strong> <span className="note">{explain}</span></div>}
+                    <div className="note" style={{ marginTop: 10 }}>
+                      <strong>모드별 소요시간:</strong> {(() => { const by={}; for(const seg of segs){ const k=modeLabel(seg.mode)||"기타"; by[k]=(by[k]||0)+(Number(seg.time_min)||0); } const parts=Object.entries(by).map(([k,v])=>`${k} ${v}분`); return parts.length?parts.join(" · "):"정보 없음"; })()}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
+          <section className="card" style={{ marginBottom: 16 }}>
+            <div className="hero3d-head">
+              <div>
+                <p className="eyebrow">WEATHER FORECAST</p>
+                <h2 style={{ margin: 0 }}>일기예보</h2>
+                <p className="note">선택 지점 기준 실제 예보 데이터(시간대별)를 표시합니다. {forecastSource ? `출처: ${forecastSource}` : ""}</p>
+              </div>
+              <button type="button" className="secondary" onClick={loadMapWeatherCongestion}>예보 새로고침</button>
+            </div>
+            {forecastPoints.length ? (
+              <div style={{ marginTop: 12 }}>
+                {(() => {
+                  const cond = (forecastPoints[0]?.condition || "").toLowerCase();
+                  const sceneKind = cond.includes("눈") ? "snow" : cond.includes("비") || cond.includes("rain") ? "rain" : cond.includes("구름") || cond.includes("흐") || cond.includes("cloud") ? "cloud" : "sun";
+                  const icon = sceneKind === "snow" ? "❄️" : sceneKind === "rain" ? "🌧️" : sceneKind === "cloud" ? "☁️" : "☀️";
+                  return (
+                    <div className={`forecast-3d-scene ${sceneKind}`}>
+                      <div className="forecast-3d-floor" />
+                      <div className="forecast-3d-skyfx" aria-hidden="true">
+                        <span className="sky-orb" />
+                        <span className="sky-cloud c1" />
+                        <span className="sky-cloud c2" />
+                        {sceneKind === "rain" && Array.from({length:10}).map((_,i)=><span key={i} className="sky-drop" style={{left:`${8+i*9}%`, animationDelay:`${i*0.15}s`}} />)}
+                        {sceneKind === "snow" && Array.from({length:10}).map((_,i)=><span key={i} className="sky-snow" style={{left:`${6+i*9}%`, animationDelay:`${i*0.2}s`}} />)}
+                      </div>
+                      <div className="forecast-3d-head">
+                        <div className="forecast-now">
+                          <span className="forecast-now-icon">{icon}</span>
+                          <div>
+                            <div className="forecast-now-title">날씨 맞춤 3D 예보</div>
+                            <div className="note">{forecastPoints[0]?.condition || "-"} · {forecastPoints[0]?.temp_c ?? "-"}°C · 강수 {forecastPoints[0]?.precip_prob_pct ?? "-"}%</div>
+                          </div>
+                        </div>
+                      </div>
+                      {forecastPoints.map((f, idx) => {
+                        const temp = Number(f.temp_c ?? 0);
+                        const pop = Number(f.precip_prob_pct ?? 0);
+                        const h = Math.max(18, Math.min(150, (temp + 10) * 3.4));
+                        const ph = Math.max(6, Math.min(130, pop * 1.2));
+                        const c = String(f.condition || "").toLowerCase();
+                        const kind = c.includes("눈") ? "snow" : c.includes("비") || c.includes("rain") ? "rain" : c.includes("구름") || c.includes("흐") || c.includes("cloud") ? "cloud" : "sun";
+                        const ic = kind === "snow" ? "❄" : kind === "rain" ? "☔" : kind === "cloud" ? "☁" : "☀";
+                        return (
+                          <div key={idx} className={`forecast-3d-barwrap ${kind}`} style={{ animationDelay: `${idx * 0.04}s` }}>
+                            <div className="forecast-3d-bars">
+                              <div className={`forecast-3d-bar temp ${kind}`} style={{ height: `${h}px` }} title={`기온 ${f.temp_c ?? "-"}°C`}>
+                                <span className="forecast-3d-val">{f.temp_c ?? "-"}°</span>
+                              </div>
+                              <div className={`forecast-3d-bar pop ${kind}`} style={{ height: `${ph}px` }} title={`강수확률 ${f.precip_prob_pct ?? "-"}%`}>
+                                <span className="forecast-3d-val small">{f.precip_prob_pct ?? "-"}%</span>
+                              </div>
+                            </div>
+                            <div className="forecast-3d-label">
+                              <div className="forecast-3d-icon">{ic}</div>
+                              <div>{f.time ? new Date(f.time).toLocaleString("ko-KR", { hour: "2-digit", minute: "2-digit" }) : "-"}</div>
+                              <div className="note">{f.condition || "-"}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+                <div className="forecast-3d-legend note">
+                  <span><i className="lg temp" />기온(°C)</span>
+                  <span><i className="lg pop" />강수확률(%)</span>
+                  <span>실제 예보 데이터 기반 / 날씨 상태별 색상·아이콘 자동 반영</span>
+                </div>
+              </div>
+            ) : (
+              <p className="note" style={{ marginTop: 12 }}>예보 데이터가 없습니다. (지도/날씨 새로고침 후 확인)</p>
+            )}
+          </section>
+
+          <section className="card" style={{ marginBottom: 16 }}>
+            <div className="hero3d-head">
+              <div>
+                <p className="eyebrow">FREE PUBLIC DATA LAYERS</p>
+                <h2 style={{ margin: 0 }}>통합 혼잡도/상황 레이어 (전체)</h2>
+                <p className="note">실제 공공데이터만 표시합니다. 미연동 소스는 상태만 표시합니다(가상 데이터 없음).</p>
+              </div>
+              <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center" }}>
+                <label className="checkline"><input type="checkbox" checked={showUnifiedLayer} onChange={(e)=>setShowUnifiedLayer(e.target.checked)} />레이어 표시</label>
+                <button type="button" className="secondary" onClick={loadUnifiedCongestion}>통합 레이어 새로고침</button>
+              </div>
+            </div>
+            {showUnifiedLayer && (
+              <div className="grid2" style={{ marginTop: 12 }}>
+                <div>
+                  <h3 style={{ marginTop: 0 }}>실시간 소스 상태</h3>
+                  {(() => {
+                    const layers = congestionMap?.layers || {};
+                    const rows = [
+                      ["지하철 혼잡도", layers.subway_congestion],
+                      ["날씨", layers.weather],
+                      ["운행 알림", layers.incidents],
+                      ["도로 소통(ITS)", layers.road_traffic],
+                      ["버스 흐름(BIS)", layers.bus_flow],
+                      ["행정동 인구(준실시간)", layers.admin_dong_population],
+                      ["도시데이터 핫스팟", layers.citydata_hotspots],
+                    ];
+                    return rows.map(([name, layer]) => {
+                      const hasItems = Array.isArray(layer?.items)
+                        ? layer.items.some((it) => it && (it.avg_congestion_rate != null || it.rate != null || it.value != null || it.status === "ok"))
+                        : !!layer?.item;
+                      const sourceOk = !!(layer?.sources?.seoul_metro_ntce?.ok);
+                      const ok = hasItems || sourceOk;
+                      let msg = layer?.message || layer?.error || "";
+                      if (!msg) {
+                        if (hasItems) msg = "정상/데이터 수신";
+                        else if (sourceOk) msg = layer?.sources?.seoul_metro_ntce?.message || "연동됨(현재 활성 데이터 없음)";
+                        else if (Array.isArray(layer?.items) && layer.items.length > 0) msg = "연동은 됐으나 현재 값 없음/미지원 호선 포함";
+                        else msg = "데이터 없음/연동 필요";
+                      }
+                      return <div key={name} className="segment"><strong>{name}</strong> <span className="note">{msg}{layer?.is_estimated ? " (추정)" : ""}</span></div>;
+                    });
+                  })()}
+                </div>
+                <div>
+                  <h3 style={{ marginTop: 0 }}>지하철 혼잡도(실시간)</h3>
+                  {(congestionMap?.layers?.subway_congestion?.items || []).length ? (
+                    (congestionMap.layers.subway_congestion.items || []).map((it) => (
+                      <div key={it.line} className="segment">
+                        <span className="cong-badge" style={{ background: it.avg_congestion_rate == null ? "#94a3b8" : it.avg_congestion_rate >= 150 ? "#dc2626" : it.avg_congestion_rate >= 110 ? "#ea580c" : it.avg_congestion_rate >= 80 ? "#d97706" : "#16a34a" }}>
+                          {it.avg_congestion_rate == null ? "정보 없음" : `${Math.round(it.avg_congestion_rate)}%`}
+                        </span>{" "}
+                        {it.line}호선 <span className="note">{it.message || ""}</span>
+                      </div>
+                    ))
+                  ) : <p className="note">혼잡도 데이터가 없습니다.</p>}
+                  <div className="segment" style={{ marginTop: 10 }}><strong>행정동 경계</strong> <span className="note">{adminDong?.available ? `로드됨 (${adminDong.source})` : (adminDong?.message || "확인 중...")}</span></div>
+                  <p className="note" style={{ marginTop: 8 }}>통합 API: <code>/api/congestion/map</code> · 행정동 경계: <code>/api/map/admin-dong</code></p>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="card" style={{ marginBottom: 16 }}>
+            <div className="hero3d-head">
+              <div>
+                <p className="eyebrow">INDOOR NAVIGATION</p>
+                <h2 style={{ margin: 0 }}>역사 내부 안내</h2>
+                <p className="note">선택한 역의 실내 지도/시설/경로 데이터가 있으면 안내를 표시합니다. (가상 데이터 없음)</p>
+              </div>
+            </div>
+            {!selectedStation ? (
+              <p className="note" style={{ marginTop: 12 }}>역을 선택하면 역사 내부 안내 정보를 확인할 수 있습니다.</p>
+            ) : indoorData?.available ? (
+              <div style={{ marginTop: 12 }}>
+                <p className="note"><strong>{indoorData.station}</strong> · 출처: {indoorData.source}</p>
+                <pre className="note" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(indoorData.indoor, null, 2)}</pre>
+              </div>
+            ) : (
+              <div style={{ marginTop: 12 }}>
+                <p className="note"><strong>{selectedStation}</strong> · {indoorData?.message || "실내 데이터 확인 중..."}</p>
+                {indoorData?.required_schema && (
+                  <details>
+                    <summary className="note">필요 데이터 스키마 보기</summary>
+                    <pre className="note" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(indoorData.required_schema, null, 2)}</pre>
+                  </details>
+                )}
+              </div>
+            )}
+          </section>
+
+          <div className="route-cards">
                     {result.routes.map((r, idx) => {
                       const maxScore = Math.max(...result.routes.map((x) => x.score_min || x.total_time_min || 1), 1);
                       const score = r.score_min || r.total_time_min || 0;
@@ -1489,7 +2087,7 @@ export default function App() {
               </section>
             )}
             </div></div>
-          </>
+          </div>
         )}
 
         {tab === "map" && (
@@ -1607,7 +2205,7 @@ export default function App() {
                 selected={selectedStation}
                 onSelect={setSelectedStation}
                 mode={mapMode}
-                trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc}
+                trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
                 showAllLabels={showAllLabels}
                 busStops={showBus ? busStops : []}
                 taxiStands={showTaxi ? taxiStands : []}
@@ -1617,6 +2215,7 @@ export default function App() {
                 routeGeometry={mapRoute?.geometry || null}
                 routeMode={mapRoute?.mode || ""}
                 weatherPoints={mapWeatherPoints}
+                adminDongGeojson={showUnifiedLayer && adminDong?.available ? adminDong.geojson : null}
               />
             ) : (
               <p>지도 데이터를 불러오는 중...</p>
@@ -1766,9 +2365,19 @@ export default function App() {
                 택시승강장 불러오기
               </button>
               <div className="fav-row" style={{ flexBasis: "100%" }}>
-                <input value={busRouteInput} onChange={(e) => setBusRouteInput(e.target.value)} placeholder="버스 노선번호 (예: 542)" />
+                <input value={busRouteInput} onChange={(e) => setBusRouteInput(e.target.value)} placeholder="버스 노선번호 (예: 360, 472)" />
                 <button type="button" className="secondary" onClick={() => loadBusPositions()}>버스 위치 조회</button>
               </div>
+              {busCandidates.length > 0 && (
+                <div className="note" style={{ flexBasis: "100%" }}>
+                  <strong>노선 후보:</strong>{" "}
+                  {busCandidates.map((c) => (
+                    <button key={c.routeId || c.name} type="button" className="secondary" style={{ margin: "4px 6px 0 0" }} onClick={() => { setBusRouteInput(c.abbr || c.name); loadBusPositions(c.abbr || c.name); }}>
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               <label className="checkline">
                 <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
                 실시간 위치 자동 갱신 (30초)
@@ -1852,7 +2461,7 @@ export default function App() {
                   selected={selectedStation}
                   onSelect={setSelectedStation}
                   mode={mapMode} visibleLines={effectiveLines} congestionSegments={congSegments} congestionPoints={mapCongPoints}
-                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc}
+                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
                   showAllLabels={showAllLabels}
                   busStops={showBus ? busStops : []}
                   taxiStands={showTaxi ? taxiStands : []}
@@ -1864,10 +2473,12 @@ export default function App() {
                   selected={selectedStation}
                   onSelect={setSelectedStation}
                   mode={mapMode} visibleLines={effectiveLines} congestionSegments={congSegments} congestionPoints={mapCongPoints}
-                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc}
+                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
                   showAllLabels={showAllLabels}
                   busStops={showBus ? busStops : []}
                   taxiStands={showTaxi ? taxiStands : []}
+                  weatherPoints={layerRtWeather ? mapWeatherPoints : []}
+                  adminDongGeojson={showUnifiedLayer && adminDong?.available ? adminDong.geojson : null}
                 />
               ) : (
                 <MetroMap
@@ -1877,7 +2488,7 @@ export default function App() {
                   selected={selectedStation}
                   onSelect={setSelectedStation}
                   mode={mapMode} visibleLines={effectiveLines} congestionSegments={congSegments} congestionPoints={mapCongPoints}
-                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc}
+                  trains={[...trainPositions, ...busPositions]} myLocation={myLocation} focusLocation={focusLoc} simMarker={simPosition && simRouteId ? { ...simPosition, label: ((simCurrentSeg?.line ? simCurrentSeg.line + " " : "") + (modeLabel(simCurrentSeg?.mode) || "이동")) } : null}
                   showAllLabels={showAllLabels}
                   busStops={showBus ? busStops : []}
                   taxiStands={showTaxi ? taxiStands : []}

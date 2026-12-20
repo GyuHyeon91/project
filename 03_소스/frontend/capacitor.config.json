@@ -1,0 +1,8 @@
+﻿{
+  "appId": "com.nextpath.app",
+  "appName": "NextPath",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

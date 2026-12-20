@@ -8,6 +8,17 @@ from __future__ import annotations
 
 import json
 import urllib.parse
+
+def _normalize_data_go_key(key: str) -> str:
+    key = (key or "").strip()
+    # .env에 인코딩된 키(%2B 등)가 들어있으면 한 번 디코딩해서 이중 인코딩을 방지
+    if "%" in key:
+        try:
+            key = urllib.parse.unquote(key)
+        except Exception:
+            pass
+    return key
+
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -15,6 +26,12 @@ from . import config
 
 
 class ClientError(RuntimeError):
+    pass
+
+class CandidateRouteError(ClientError):
+    def __init__(self, message: str, candidates: list[dict] | None = None):
+        super().__init__(message)
+        self.candidates = candidates or []
     pass
 
 
@@ -273,10 +290,10 @@ class TMAPDrivingClient(BaseClient):
 
 
 class BusPositionClient(BaseClient):
-    """국토교통부 TAGO 버스 위치정보.
+    """버스 실시간 위치 조회.
 
-    노선번호 -> 노선ID 조회 후 노선별 버스 GPS 위치를 조회합니다.
-    서울 도시코드 기본값은 11입니다. (TAGO 도시코드 목록 기준)
+    서울 시내버스는 ws.bus.go.kr(서울특별시 버스위치정보조회/노선정보조회) API를 우선 사용하고,
+    그 외 지역은 TAGO 버스위치정보 API를 사용합니다.
     """
 
     ROUTE_LIST_OP = "getRouteNoList"
@@ -284,7 +301,7 @@ class BusPositionClient(BaseClient):
 
     def __init__(self, service_key: str = "", transport=None):
         super().__init__(transport)
-        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+        self.service_key = _normalize_data_go_key(service_key or config.get("DATA_GO_KR_SERVICE_KEY"))
 
     @property
     def enabled(self) -> bool:
@@ -301,22 +318,102 @@ class BusPositionClient(BaseClient):
         header = response.get("header") or {}
         code = str(header.get("resultCode") or "")
         if code and code != "00":
-            raise ClientError(f"TAGO 오류 {code}: {header.get('resultMsg')}")
+            raise ClientError(f"TAGO 버스 {code}: {header.get('resultMsg')}")
         items = ((response.get("body") or {}).get("items") or {}).get("item") or []
         return items if isinstance(items, list) else [items]
 
+    def _is_seoul(self, city_code: str) -> bool:
+        return str(city_code or "").strip().lower() in {"", "11", "1000", "seoul", "kr-seoul"}
+
+    def _seoul_get(self, path: str, params: dict) -> dict:
+        p = {"serviceKey": self.service_key, "resultType": "json", **params}
+        url = f"http://ws.bus.go.kr/api/rest/{path}?" + urllib.parse.urlencode(p)
+        data = self._request_json("GET", url)
+        msg = data.get("comMsgHeader") or data.get("msgHeader") or {}
+        header = ((data.get("msgHeader") or {}) if "msgHeader" in data else msg)
+        code = str(header.get("headerCd") or header.get("code") or msg.get("returnCode") or "")
+        # ws.bus.go.kr uses headerCd 0 for success
+        if code and code not in {"0", "00"}:
+            # sometimes success is indicated differently; only raise on explicit error
+            msg_text = header.get("headerMsg") or header.get("msg") or msg.get("errMsg") or ""
+            if msg_text:
+                raise ClientError(f"서울버스 API {code}: {msg_text}")
+        return data
+
+    def _seoul_resolve_route_id(self, route_no: str) -> str:
+        data = self._seoul_get("busRouteInfo/getBusRouteList", {"strSrch": route_no})
+        body = data.get("msgBody") or {}
+        items = body.get("itemList") or []
+        if isinstance(items, dict):
+            items = [items]
+        # exact route name match preferred
+        route_no_s = str(route_no).strip()
+        def _norm(v): return str(v or "").strip()
+        exact = [it for it in items if _norm(it.get("busRouteNm")) == route_no_s or _norm(it.get("busRouteAbrv")) == route_no_s]
+        if exact:
+            pick = exact[0]
+        else:
+            # 부분일치 후보가 여러 개면 모호하므로 안내
+            contains = [it for it in items if route_no_s and (route_no_s == _norm(it.get("busRouteAbrv")) or _norm(it.get("busRouteNm")).startswith(route_no_s))]
+            if len(contains) == 1:
+                pick = contains[0]
+            elif len(items) == 1:
+                pick = items[0]
+            else:
+                names = ", ".join(_norm(it.get("busRouteNm")) for it in items[:5])
+                candidates = [{"routeId": str(it.get("busRouteId") or ""), "name": _norm(it.get("busRouteNm")), "abbr": _norm(it.get("busRouteAbrv"))} for it in items[:8]]
+                raise CandidateRouteError(f"노선번호 {route_no}을(를) 정확히 찾지 못했습니다. 후보: {names}", candidates=candidates)
+        return str(pick.get("busRouteId") or "")
+
+    def _seoul_positions(self, route_no: str) -> list[dict]:
+        route_id = self._seoul_resolve_route_id(route_no)
+        if not route_id:
+            raise ClientError(f"노선번호 {route_no}의 노선ID를 찾지 못했습니다.")
+        data = self._seoul_get("buspos/getBusPosByRtid", {"busRouteId": route_id})
+        body = data.get("msgBody") or {}
+        items = body.get("itemList") or []
+        if isinstance(items, dict):
+            items = [items]
+        positions = []
+        for item in items:
+            lat = item.get("gpsY") or item.get("posY")
+            lng = item.get("gpsX") or item.get("posX")
+            if lat in (None, "") or lng in (None, ""):
+                continue
+            try:
+                latf = float(lat); lngf = float(lng)
+            except Exception:
+                continue
+            positions.append({
+                "mode": "BUS",
+                "lat": latf,
+                "lng": lngf,
+                "route": item.get("rtNm") or route_no,
+                "vehicle_no": item.get("plainNo") or item.get("vehId"),
+                "station": item.get("stationNm") or item.get("lastStnId"),
+                "nodeord": item.get("sectOrd"),
+                "congestion": item.get("congetion") or item.get("congestion"),
+                "source": "seoul_buspos",
+            })
+        return positions
+
     def resolve_route_id(self, route_no: str, city_code: str = "11") -> str:
+        if self._is_seoul(city_code):
+            return self._seoul_resolve_route_id(route_no)
         items = self._get_items(
             "BusRouteInfoInqireService", self.ROUTE_LIST_OP,
             {"cityCode": city_code, "routeNo": route_no},
         )
         if not items:
-            raise ClientError(f"노선번호 {route_no}를 찾지 못했습니다.")
+            raise ClientError(f"노선번호 {route_no}을(를) 찾지 못했습니다.")
         return str(items[0].get("routeid") or items[0].get("routeId") or "")
 
     def get_bus_positions(self, route: str, city_code: str = "11") -> list[dict]:
         if not self.enabled:
-            raise ClientError("공공데이터 서비스 키가 없습니다. .env의 DATA_GO_KR_SERVICE_KEY를 확인하세요.")
+            raise ClientError("공공데이터포털 서비스 키가 없습니다. .env의 DATA_GO_KR_SERVICE_KEY를 확인하세요.")
+        # 서울 기본 시도
+        if self._is_seoul(city_code):
+            return self._seoul_positions(route)
         route_id = route if len(route) > 6 and any(ch.isalpha() for ch in route) else self.resolve_route_id(route, city_code)
         items = self._get_items(
             "BusLcInfoInqireService", self.POS_OP,
@@ -336,6 +433,7 @@ class BusPositionClient(BaseClient):
                 "vehicle_no": item.get("vehicleno"),
                 "station": item.get("nodenm"),
                 "nodeord": item.get("nodeord"),
+                "source": "tago_buspos",
             })
         return positions
 
@@ -351,7 +449,7 @@ class NtceClient(BaseClient):
 
     def __init__(self, service_key: str = "", transport=None):
         super().__init__(transport)
-        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+        self.service_key = _normalize_data_go_key(service_key or config.get("DATA_GO_KR_SERVICE_KEY"))
 
     @property
     def enabled(self) -> bool:
@@ -599,12 +697,17 @@ class CongestionClient(BaseClient):
 
     def __init__(self, service_key: str = "", transport=None, operations: dict[str, str] | None = None):
         super().__init__(transport)
-        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+        self.service_key = _normalize_data_go_key(service_key or config.get("DATA_GO_KR_SERVICE_KEY"))
         self.operations = operations or {
+            "1": config.get("CONGESTION_OP_1", ""),
             "2": config.get("CONGESTION_OP_2", "getLine2"),
+            "3": config.get("CONGESTION_OP_3", ""),
             "4": config.get("CONGESTION_OP_4", "getLine4"),
             "5": config.get("CONGESTION_OP_5", "getLine5"),
+            "6": config.get("CONGESTION_OP_6", ""),
             "7": config.get("CONGESTION_OP_7", "getLine7"),
+            "8": config.get("CONGESTION_OP_8", ""),
+            "9": config.get("CONGESTION_OP_9", ""),
         }
 
     @property
@@ -613,10 +716,10 @@ class CongestionClient(BaseClient):
 
     def get_congestion(self, line_number: str) -> dict:
         if not self.enabled:
-            raise ClientError("공공데이터 서비스 키가 없습니다. .env의 DATA_GO_KR_SERVICE_KEY를 확인하세요.")
+            raise ClientError("공공데이터포털 서비스 키가 없습니다. .env의 DATA_GO_KR_SERVICE_KEY를 확인하세요.")
         operation = self.operations.get(str(line_number))
         if not operation:
-            return {"line": str(line_number), "avg_congestion_rate": None, "note": "혼잡도 API 미제공 노선"}
+            return {"line": str(line_number), "avg_congestion_rate": None, "note": "혼잡도 API 미지원 호선"}
         params = {"serviceKey": self.service_key, "pageNo": 1, "numOfRows": 100, "dataType": "JSON"}
         url = f"https://apis.data.go.kr/B553766/congestion/{operation}?" + urllib.parse.urlencode(params)
         data = self._request_json("GET", url)
@@ -633,27 +736,33 @@ class CongestionClient(BaseClient):
             next_station = None
             train_no = None
             for key, value in item.items():
-                low = key.lower()
-                if "congestion" in low and "rate" in low:
+                low = str(key).lower()
+                if (("congestion" in low or "congrate" in low or "cong_rate" in low) and "rate" in low) or low.startswith("congratescar"):
                     try:
                         rates.append(float(value))
                         item_rates.append(float(value))
                     except (TypeError, ValueError):
                         pass
-                if "congestion" in low and ("grade" in low or "grd" in low or "등급" in key):
-                    grades.append(str(value))
-                if ("stn" in low or "역" in key) and isinstance(value, str):
-                    if "nxt" in low or "next" in low or "다음" in key:
-                        next_station = next_station or value
-                    elif "cur" in low or "now" in low or "현재" in key:
-                        station = station or value
-                    elif station is None:
-                        station = value
-                if ("trn" in low or "train" in low or "열차" in key) and train_no is None and value:
+                if (("congestion" in low or "conggrad" in low or "cong_grad" in low) and ("grade" in low or "grd" in low or "grad" in low)) or low.startswith("conggradscar") or ("등급" in str(key)):
+                    if value is not None and str(value) != "":
+                        grades.append(str(value))
+                if ("stn" in low or "역" in str(key)) and isinstance(value, (str, int)) and value not in (None, ""):
+                    sval = str(value)
+                    is_name = ("nm" in low or "name" in low or "명" in str(key))
+                    is_code = (low.endswith("no") or low.endswith("cd") or low.endswith("code") or low.endswith("id"))
+                    if "nxt" in low or "next" in low or "다음" in str(key):
+                        if next_station is None or (is_name and next_station.isdigit()):
+                            next_station = sval
+                    elif "cur" in low or "now" in low or "현재" in str(key):
+                        if station is None or (is_name and station.isdigit()):
+                            station = sval
+                    elif station is None and not is_code:
+                        station = sval
+                if ("trn" in low or "train" in low or "열차" in str(key)) and train_no is None and value not in (None, ""):
                     train_no = str(value)
-                if "regdt" in low or "updated" in key.lower() or "갱신" in key:
+                if "regdt" in low or "updated" in low or "occrdt" in low or "occr" in low or "갱신" in str(key):
                     updated_at = updated_at or value
-            if item_rates or station or next_station:
+            if item_rates or grades or station or next_station or train_no:
                 trains.append({
                     "line": str(line_number),
                     "train_no": train_no,
@@ -700,7 +809,7 @@ class TrafficInfoClient(BaseClient):
 
     def __init__(self, service_key: str = "", base_url: str = "", transport=None):
         super().__init__(transport)
-        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+        self.service_key = _normalize_data_go_key(service_key or config.get("DATA_GO_KR_SERVICE_KEY"))
         self.base_url = (base_url or config.get("TRAFFIC_INFO_BASE_URL")).rstrip("/")
 
     @property
@@ -749,7 +858,7 @@ class BusArrivalClient(BaseClient):
 
     def __init__(self, service_key: str = "", transport=None):
         super().__init__(transport)
-        self.service_key = service_key or config.get("DATA_GO_KR_SERVICE_KEY")
+        self.service_key = _normalize_data_go_key(service_key or config.get("DATA_GO_KR_SERVICE_KEY"))
 
     @property
     def enabled(self) -> bool:
@@ -775,3 +884,123 @@ class BusArrivalClient(BaseClient):
                 "second_message": text("arrmsg2"),
             })
         return arrivals
+
+
+class StationFacilityClient:
+    """서울교통공사 역사 내 편의시설 위치정보 (data.go.kr 15143841, B553766/facility).
+    오퍼레이션은 시설 유형별로 분리될 수 있어 STATION_FACILITY_OPS로 설정 가능.
+    """
+    def __init__(self):
+        raw_key = config.get("DATA_GO_KR_SERVICE_KEY", "")
+        self.service_key = _normalize_data_go_key(raw_key)
+        self.enabled = bool(self.service_key)
+        ops = config.get("STATION_FACILITY_OPS", "getFcElvtr")
+        self.operations = [o.strip() for o in str(ops).split(",") if o.strip()]
+        self.base_url = "https://apis.data.go.kr/B553766/facility"
+
+    def _request_json(self, url: str) -> dict:
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="ignore")
+            raise ClientError(f"편의시설 API HTTP 오류: {exc.code} {body[:160]}") from exc
+        except Exception as exc:
+            raise ClientError(f"편의시설 API 요청 실패: {exc}") from exc
+        try:
+            return json.loads(raw)
+        except Exception as exc:
+            raise ClientError(f"편의시설 API JSON 파싱 실패: {raw[:160]}") from exc
+
+    def fetch_station(self, station_name: str, line_name: str | None = None, limit: int = 50) -> dict:
+        if not self.enabled:
+            return {"enabled": False, "message": "DATA_GO_KR_SERVICE_KEY 미설정", "items": [], "source": "data_go_kr_15143841"}
+        items = []
+        errors = []
+        for op in self.operations:
+            params = {
+                "serviceKey": self.service_key,
+                "dataType": "JSON",
+                "pageNo": 1,
+                "numOfRows": max(1, min(limit, 200)),
+                "stnNm": station_name,
+            }
+            if line_name:
+                params["lineNm"] = line_name
+            url = f"{self.base_url}/{op}?" + urllib.parse.urlencode(params)
+            try:
+                data = self._request_json(url)
+                found = _find_items(data)
+                for it in found:
+                    if isinstance(it, dict):
+                        it = {**it, "_operation": op}
+                        items.append(it)
+            except Exception as exc:
+                errors.append(f"{op}: {exc}")
+        # dedupe by simple key
+        seen = set()
+        uniq = []
+        for it in items:
+            key = json.dumps(it, ensure_ascii=False, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            uniq.append(it)
+        msg = None
+        if not uniq and errors:
+            msg = errors[0]
+        elif not uniq:
+            msg = "시설 데이터 없음/해당 역 결과 없음"
+        return {
+            "enabled": True,
+            "source": "data_go_kr_15143841",
+            "operations": self.operations,
+            "items": uniq,
+            "message": msg,
+            "errors": errors[:3],
+        }
+
+
+class StationConstructionClient:
+    """서울교통공사 역사내공사현황 (data.go.kr 15144071, B553766/construct)."""
+    def __init__(self):
+        raw_key = config.get("DATA_GO_KR_SERVICE_KEY", "")
+        self.service_key = _normalize_data_go_key(raw_key)
+        self.enabled = bool(self.service_key)
+        self.url = "https://apis.data.go.kr/B553766/construct/getInCstrnStts"
+
+    def _request_json(self, url: str) -> dict:
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="ignore")
+            raise ClientError(f"역사내공사현황 API HTTP 오류: {exc.code} {body[:160]}") from exc
+        except Exception as exc:
+            raise ClientError(f"역사내공사현황 API 요청 실패: {exc}") from exc
+        try:
+            return json.loads(raw)
+        except Exception as exc:
+            raise ClientError(f"역사내공사현황 API JSON 파싱 실패: {raw[:160]}") from exc
+
+    def fetch_station(self, station_name: str, limit: int = 50) -> dict:
+        if not self.enabled:
+            return {"enabled": False, "message": "DATA_GO_KR_SERVICE_KEY 미설정", "items": [], "source": "data_go_kr_15144071"}
+        params = {
+            "serviceKey": self.service_key,
+            "dataType": "JSON",
+            "pageNo": 1,
+            "numOfRows": max(1, min(limit, 200)),
+            "cstrnPstn": station_name,
+        }
+        url = self.url + "?" + urllib.parse.urlencode(params)
+        data = self._request_json(url)
+        items = [it for it in _find_items(data) if isinstance(it, dict)]
+        return {
+            "enabled": True,
+            "source": "data_go_kr_15144071",
+            "items": items,
+            "message": None if items else "공사현황 데이터 없음/해당 역 결과 없음",
+        }

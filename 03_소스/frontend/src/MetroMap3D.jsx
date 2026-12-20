@@ -2,26 +2,34 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-function makeLabelSprite(text, small = false) {
+function makeLabelSprite(text, small = false, tiny = false) {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+  const font = tiny ? "bold 22px sans-serif" : small ? "bold 24px sans-serif" : "bold 26px sans-serif";
+  ctx.font = font;
+  const textW = Math.ceil(ctx.measureText(text).width);
+  const padX = 18;
+  const boxW = Math.min(244, Math.max(56, textW + padX * 2));
+  const boxX = (256 - boxW) / 2;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
   ctx.beginPath();
-  ctx.roundRect(6, 10, 244, 44, 12);
+  ctx.roundRect(boxX, 16, boxW, 32, 10);
   ctx.fill();
-  ctx.strokeStyle = "rgba(37,99,235,0.55)";
+  ctx.strokeStyle = "rgba(37,99,235,0.30)";
   ctx.stroke();
   ctx.fillStyle = "#12315e";
-  ctx.font = "bold 30px sans-serif";
+  ctx.font = font;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, 128, 34);
+  ctx.fillText(text, 128, 33);
   const texture = new THREE.CanvasTexture(canvas);
   const material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(small ? 6.5 : 9, small ? 1.6 : 2.25, 1);
+  const w = Math.max(1.8, Math.min(tiny ? 4.6 : small ? 5.4 : 6.4, (boxW / 256) * (tiny ? 7.2 : small ? 8.2 : 9.2)));
+  const h = tiny ? 1.0 : small ? 1.2 : 1.45;
+  sprite.scale.set(w, h, 1);
   return sprite;
 }
 
@@ -185,12 +193,24 @@ export default function MetroMap3D({ data, routeStations = [], selected = "", on
     const regularMesh = makeInstanced(regular, 0.45, 0xe2e8f0);
     const transferMesh = makeInstanced(transfers, 0.75, 0xf8fafc);
 
+    const labelCell = new Set();
+    const routeSet = new Set(routeStations || []);
+    const allMode = mode === "all";
+    const cellSize = allMode ? 12 : 5;
     stations.forEach((s) => {
       const isTransfer = (s.lines || []).length > 1;
-      if (!showAllLabels && !isTransfer) return;
+      const isRoute = routeSet.has(s.name);
+      const isSelected = s.name === selected;
+      if (!showAllLabels && !isTransfer && !isRoute && !isSelected) return;
       const p = projection(s.name);
       if (!p) return;
-      const label = makeLabelSprite(s.name, !isTransfer);
+      // 전체 모드 전체역 표시 시 겹침 완화
+      if (showAllLabels && allMode && !isTransfer && !isRoute && !isSelected) {
+        const key = `${Math.round(p.x / cellSize)}_${Math.round(p.z / cellSize)}`;
+        if (labelCell.has(key)) return;
+        labelCell.add(key);
+      }
+      const label = makeLabelSprite(s.name, !isTransfer && !isSelected, showAllLabels && allMode && !isTransfer && !isRoute && !isSelected);
       label.position.set(p.x, isTransfer ? 4.2 : 2.8, p.z);
       scene.add(label);
     });

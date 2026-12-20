@@ -1,0 +1,22 @@
+﻿services:
+  - type: web
+    name: nextpath
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: ODSAY_API_KEY
+        sync: false
+      - key: SEOUL_SUBWAY_API_KEY
+        sync: false
+      - key: DATA_GO_KR_SERVICE_KEY
+        sync: false
+      - key: KAKAO_REST_API_KEY
+        sync: false
+      - key: TMAP_APP_KEY
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false

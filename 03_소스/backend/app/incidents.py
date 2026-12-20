@@ -32,6 +32,22 @@ def _incident_id(item: dict) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
+
+def _iso_or_none(value):
+    dt = _parse_dt(value)
+    return dt.isoformat() if dt else None
+
+
+def _attach_stations(incident: dict):
+    # 코드/텍스트 기반 역명은 클라이언트/갱신 시점에서 채워질 수 있음. 없으면 빈 리스트 유지.
+    if not isinstance(incident.get("stations"), list):
+        incident["stations"] = []
+    codes = incident.get("station_codes") or []
+    if codes and not incident["stations"]:
+        # station_codes만 있고 이름 매핑이 없으면 그대로 비움(가상 이름 생성 금지)
+        incident["stations"] = []
+    return incident
+
 def extract_station_mentions(texts: list[str], known_stations: set[str]) -> list[str]:
     found = []
     for text in texts:
@@ -83,14 +99,27 @@ class IncidentStore:
             ended = _parse_dt(item.get("ended_at"))
             if ended is not None and ended < now_dt:
                 continue
-            stations = extract_station_mentions([item.get("title"), item.get("message")], known)
-            for code in item.get("station_codes") or []:
-                name = code_to_station.get(str(code))
-                if name and name not in stations:
-                    stations.append(name)
-            incident = dict(item)
-            incident["id"] = _incident_id(item)
-            incident["stations"] = stations
+            occurred = _parse_dt(item.get("occurred_at"))
+            started = _parse_dt(item.get("started_at"))
+            # 실시간 운행 알람: 종료시각이 없더라도 24시간 넘은 오래된 공지는 제외
+            ref_time = occurred or started
+            if ref_time is not None and (now_dt - ref_time).total_seconds() > 24 * 3600:
+                continue
+            incident = {
+                "source": "seoul_metro_ntce",
+                "title": item.get("title"),
+                "message": item.get("message"),
+                "type_code": item.get("type_code"),
+                "occurred_at": (occurred or now_dt).isoformat(),
+                "started_at": _iso_or_none(item.get("started_at")),
+                "ended_at": _iso_or_none(item.get("ended_at")),
+                "lines": item.get("lines") or [],
+                "station_codes": item.get("station_codes") or [],
+                "nonstop": item.get("nonstop"),
+                "direction": item.get("direction"),
+            }
+            incident["id"] = _incident_id(incident)
+            _attach_stations(incident)
             active.append(incident)
 
         with self._lock:

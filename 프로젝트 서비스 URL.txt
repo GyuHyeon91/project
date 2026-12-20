@@ -1,3 +1,9 @@
-넥스트패스(NextPath) 로컬 실행 주소: http://127.0.0.1:8000/
-실행 방법: 03_소스/backend에서 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-배포 URL은 아직 없습니다. STEP 7 배포 시 이 파일에 배포 주소를 적습니다.
+[프로젝트 서비스 URL]
+- 배포 URL(실서비스): (TBD - Render/Railway/Docker 서버 배포 후 입력)
+- 로컬 실행 URL: http://127.0.0.1:8000/
+- 로컬 실행 명령(권장):
+  1) cd 03_소스/frontend && npm install && npm run build
+  2) cd ../backend && pip install -r requirements.txt
+  3) python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+※ PWA/GPS 확인은 HTTPS 배포 환경에서 테스트 권장.

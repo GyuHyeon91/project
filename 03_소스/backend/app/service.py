@@ -105,6 +105,8 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
         if deadline.tzinfo is None:
             deadline = deadline.astimezone()
     disrupted = set(request.get("disrupted_stations") or [])
+    disrupted_lines = {str(x).strip() for x in (request.get("disrupted_lines") or []) if str(x).strip()}
+    disrupted_modes = {str(x).strip().upper() for x in (request.get("disrupted_modes") or []) if str(x).strip()}
 
     clients = clients or {}
     odsay = clients.get("odsay") or ODsayClient()
@@ -121,12 +123,20 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
     graph = _load_graph()
     if engine in ("auto", "graph") and origin_station and destination_station:
         try:
-            graph_routes = graph.find_routes(origin_station, destination_station, k=3)
+            graph_routes = graph.find_routes(
+                origin_station,
+                destination_station,
+                k=3,
+                disrupted_stations=list(disrupted),
+                disrupted_lines=list(disrupted_lines),
+            )
             candidates.extend(graph_routes)
             if graph_routes:
-                add_source("자체 지하철 그래프" + (" (샘플 네트워크)" if graph.is_sample else " (시각표 파일)"))
+                add_source("자체 지하철 그래프" + (" (샘플 네트워크)" if graph.is_sample else " (실측/시각표 데이터)"))
                 if graph.is_sample:
                     warnings.append("현재 그래프는 샘플 네트워크입니다. 실제 역 목록이 아닙니다.")
+            elif disrupted or disrupted_lines:
+                warnings.append("장애/통제 조건(역/노선)을 반영한 지하철 경로를 찾지 못했습니다.")
         except ValueError as exc:
             warnings.append(f"자체 그래프 탐색 실패: {exc}")
 
@@ -323,6 +333,37 @@ def recommend(request: dict, now: datetime | None = None, clients: dict | None =
             add_source(f"날씨 ({(origin_weather or dest_weather).get('source')})")
 
     # --- 지표 계산 + 정렬 + 설명 ---
+
+    # 장애 모드/노선 반영 (버스 중단, 노선 통제 등)
+    if disrupted_modes or disrupted_lines:
+        filtered = []
+        dropped_modes = 0
+        dropped_lines = 0
+        for cand in candidates:
+            modes = {str(m).upper() for m in (cand.get('modes') or [])}
+            lines = {str(l) for l in (cand.get('lines') or [])}
+            seg_modes = {str(seg.get('mode','')).upper() for seg in (cand.get('segments') or [])}
+            seg_lines = {str(seg.get('line','')) for seg in (cand.get('segments') or []) if seg.get('line')}
+            all_modes = modes | seg_modes
+            all_lines = lines | seg_lines
+            if disrupted_modes and (all_modes & disrupted_modes):
+                dropped_modes += 1
+                continue
+            if disrupted_lines and (all_lines & disrupted_lines):
+                # 그래프 경로는 이미 제외 시도했지만 외부 API 경로는 여기서 제외
+                if str(cand.get('source','')).startswith('graph') or str(cand.get('source','')).startswith('자체'):
+                    pass
+                dropped_lines += 1
+                continue
+            filtered.append(cand)
+        if filtered:
+            candidates = filtered
+        else:
+            warnings.append('장애/중단 조건으로 일부 경로가 제외되었으나 대체 가능한 경로가 부족합니다.')
+        if dropped_modes:
+            warnings.append(f'중단 모드({", ".join(sorted(disrupted_modes))})가 포함된 경로 {dropped_modes}개를 제외했습니다.')
+        if dropped_lines:
+            warnings.append(f'통제 노선({", ".join(sorted(disrupted_lines))})이 포함된 경로 {dropped_lines}개를 제외했습니다.')
     enriched = compute_metrics(candidates, now=now, deadline=deadline, disrupted_stations=disrupted)
     # 후보가 너무 많으면 엔진/수단 조합별로 상위 2개까지만 남겨 최대 8개로 제한합니다.
     limited: list[dict] = []

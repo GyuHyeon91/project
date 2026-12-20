@@ -9,7 +9,7 @@ import "leaflet/dist/leaflet.css";
  * - 추천 경로: 주황색 굵은 폴리라인
  * - 실시간 열차: 붉은 원형 마커 (키가 있을 때만 데이터가 옴)
  */
-export default function SubwayLeafletMap({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], visibleLines = null, myLocation = null, focusLocation = null, routeGeometry = null, routeMode = "", weatherPoints = [], congestionPoints = [], congestionSegments = [], showStations = true, rtCongestionByLine = {}, compact = false }) {
+export default function SubwayLeafletMap({ data, routeStations = [], selected = "", onSelect, mode = "center", trains = [], showAllLabels = false, busStops = [], taxiStands = [], visibleLines = null, myLocation = null, focusLocation = null, routeGeometry = null, routeMode = "", weatherPoints = [], congestionPoints = [], congestionSegments = [], showStations = true, rtCongestionByLine = {}, compact = false, simMarker = null, adminDongGeojson = null }) {
   const mountRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
@@ -104,6 +104,26 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
           }),
           interactive: false,
         }).addTo(layer);
+      }
+    }
+
+    if (adminDongGeojson) {
+      try {
+        L.geoJSON(adminDongGeojson, {
+          style: () => ({
+            color: "#7c9dd6",
+            weight: 1,
+            fillColor: "#9ec5ff",
+            fillOpacity: 0.10,
+          }),
+          onEachFeature: (feature, featureLayer) => {
+            const p = feature?.properties || {};
+            const name = p.adm_nm || p.ADM_NM || p.name || p.adm_dr_nm || p.TEMP || p.adm_cd || "행정동";
+            if (name) featureLayer.bindTooltip(String(name), { sticky: true, direction: "top" });
+          },
+        }).addTo(layer);
+      } catch {
+        // 잘못된 GeoJSON은 지도 표시만 생략
       }
     }
 
@@ -231,6 +251,23 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
       }
     }
 
+    if (simMarker?.lat && simMarker?.lng) {
+      const mode = String(simMarker.mode || "WALK").toUpperCase();
+      const icon = mode === "BUS" ? "🚌" : mode === "TAXI" ? "🚕" : mode === "WALK" ? "🚶" : (mode === "KTX" || mode === "TRAIN" || mode === "EXPRESSBUS") ? "🚄" : "🚇";
+      const label = simMarker.label || (mode === "BUS" ? "버스 이동중" : mode === "TAXI" ? "택시 이동중" : mode === "WALK" ? "도보 이동중" : "열차 이동중");
+      L.circleMarker([simMarker.lat, simMarker.lng], {
+        radius: 11,
+        color: "#ffffff",
+        weight: 3,
+        fillColor: "#0f766e",
+        fillOpacity: 1,
+      }).bindTooltip(`${icon} ${label}`, { permanent: true, direction: "top", offset: [0, -12], className: "station-label" }).addTo(layer);
+      L.marker([simMarker.lat, simMarker.lng], {
+        icon: L.divIcon({ className: "weather-pin-wrap", html: `<span class="weather-pin" style="font-size:16px">${icon}</span>`, iconSize: [28,28], iconAnchor: [14,28] }),
+        interactive: false,
+      }).addTo(layer);
+    }
+
     (trains || []).forEach((t) => {
       const s = t.lat && t.lng ? { lat: t.lat, lng: t.lng } : byName[t.station];
       if (!s) return;
@@ -244,7 +281,7 @@ export default function SubwayLeafletMap({ data, routeStations = [], selected = 
         .bindTooltip(`${t.mode === "BUS" ? "버스" : t.line || ""} ${t.train_no || t.vehicle_no || t.route || ""} · ${t.station || ""}`, { direction: "top", offset: [0, -8] })
         .addTo(layer);
     });
-  }, [data, mode, stations, byName, routeStations, trains, selected, onSelect, showAllLabels, zoom, busStops, taxiStands, visibleLines, myLocation, routeGeometry, routeMode, weatherPoints, congestionPoints, congestionSegments, showStations, rtCongestionByLine]);
+  }, [data, mode, stations, byName, routeStations, trains, selected, onSelect, showAllLabels, zoom, busStops, taxiStands, visibleLines, myLocation, routeGeometry, routeMode, weatherPoints, congestionPoints, congestionSegments, showStations, rtCongestionByLine, simMarker, adminDongGeojson]);
 
   return (
     <div>
