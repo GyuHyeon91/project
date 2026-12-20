@@ -1,5 +1,6 @@
 [프로젝트 서비스 URL]
-- 배포 URL(실서비스): (TBD - Render/Railway/Docker 서버 배포 후 입력)
+- 배포 URL(실서비스): http://18.206.209.100:8000/
+- 헬스체크: http://18.206.209.100:8000/api/health
 - 로컬 실행 URL: http://127.0.0.1:8000/
 - 로컬 실행 명령(권장):
   1) cd 03_소스/frontend && npm install && npm run build
