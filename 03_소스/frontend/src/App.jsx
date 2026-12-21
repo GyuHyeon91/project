@@ -50,6 +50,46 @@ function loadJson(url, options) {
   });
 }
 
+
+const WEB_ARTICLES = [
+  {
+    title: "네이버지도, 대중교통·내비 '이동탭'으로 통합…실시간 도착 정보 확인",
+    source: "뉴시스",
+    date: "2026-12-18",
+    url: "https://www.newsis.com/view/NISX20261218_0003915336",
+    summary: "목적지 기준 자동차/대중교통 소요시간 비교, 즐겨찾기 노선 실시간 도착 정보 확인 기능 사례."
+  },
+  {
+    title: "서울 버스 위치 카카오맵으로 실시간 본다(초정밀 버스)",
+    source: "파이낸셜뉴스",
+    date: "2026-12-09",
+    url: "https://www.fnnews.com/news/202612091653382213",
+    summary: "지도에서 버스 실시간 이동 위치를 표시하는 초정밀 버스 서비스의 서울 확대 계획 기사."
+  },
+  {
+    title: "카카오맵, 초정밀 한강버스 위치 정보 제공",
+    source: "카카오",
+    date: "2025-09-18",
+    url: "https://www.kakaocorp.com/page/detail/11709",
+    summary: "수상 대중교통 실시간 위치·도착 정보·내비게이션 연계 사례."
+  },
+  {
+    title: "비짓서울, 대중교통 길안내 기능 등 원클릭 여행 정보 제공",
+    source: "서울관광재단",
+    date: "2026-08-04",
+    url: "https://www.sto.or.kr/press/%EB%94%94%EC%A7%80%ED%84%B8%EB%A7%88%EC%BC%80%ED%8C%85%ED%8C%80-%EC%83%88%EB%A1%AD%EA%B2%8C-%EB%B3%80%EC%8B%A0%ED%95%9C-%EB%B9%84%EC%A7%93%EC%84%9C%EC%9A%B8-%ED%99%88%ED%8E%98%EC%9D%B4%EC%A7%80--%EC%9B%90%ED%81%B4%EB%A6%AD-%EC%84%9C%EC%9A%B8%EC%97%AC%ED%96%89-%ED%94%8C%EB%9E%AB%ED%8F%BC%EC%9C%BC%EB%A1%9C-%EB%8F%84%EC%95%BD_/16498",
+    summary: "관광지 상세화면에서 대중교통 길안내·실시간 정보·주변 추천을 연결한 웹 서비스 사례."
+  }
+];
+
+const LINE_MAP_DIFF = [
+  { category: "핵심 목적", nextpath: "이동 중 사고/지연/통제/기상 변수 감지 시 우회 경로 재추천", general: "일반적인 출발-도착 경로 탐색/길찾기 중심" },
+  { category: "실시간 대응", nextpath: "실시간 알림 폴링+WebSocket, 영향 경로 감지 시 자동/수동 재추천", general: "실시간 도착/교통 정보 제공은 강하지만 우회 재추천 흐름은 서비스별로 제한적" },
+  { category: "노선도 활용", nextpath: "호선 선택 시 지도 표시 + 역 이름을 연결 순서대로 텍스트 출력", general: "노선도 보기/역 검색 중심, 연결 순서 텍스트 안내는 제한적" },
+  { category: "데이터 투명성", nextpath: "실데이터 우선, 없으면 데이터 없음/권한 필요/승인 필요 상태 표시(목업 대체 없음)", general: "정상 데이터 중심 UI가 많고, 데이터 부재/권한 상태를 사용자에게 상세 구분 표시하지 않는 경우가 있음" },
+  { category: "운영/관리", nextpath: "관리자 모드에서 데이터 상태/소스 확인, 옵션 탭에서 사용자 설정 분리", general: "일반 사용자용 설정 중심, 데이터 소스 상태 진단은 보통 비공개" },
+  { category: "접근성/제어", nextpath: "음성 명령/TTS, 글자/화면 크기 조절, 모바일 최적화", general: "앱별 지원 차이 있음(음성/화면 크기 제어 범위 상이)" }
+];
 export default function App() {
   const [tab, setTab] = useState("search");
   const [showGuide, setShowGuide] = useState(() => {
@@ -1763,6 +1803,29 @@ export default function App() {
             <section className="card" style={{marginTop:0}}>
               <div className="alarm3d-head">
                 <div>
+                  <p className="eyebrow">WEB ARTICLES</p>
+                  <h2 style={{margin:'4px 0 6px'}}>관련 웹 기사/서비스 사례</h2>
+                  <p className="note" style={{margin:0}}>웹/지도 서비스 관련 공개 기사 링크를 스크롤해서 확인할 수 있습니다. (외부 사이트 이동)</p>
+                </div>
+                <span className="count-badge">{WEB_ARTICLES.length}건</span>
+              </div>
+              <div className="web-articles-scroll" style={{maxHeight:280, overflowY:'auto', display:'grid', gap:10, paddingRight:4}}>
+                {WEB_ARTICLES.map((a, idx) => (
+                  <article key={idx} className="guide-card" style={{margin:0}}>
+                    <div style={{display:'flex', justifyContent:'space-between', gap:8, alignItems:'flex-start', flexWrap:'wrap'}}>
+                      <strong style={{lineHeight:1.4}}>{a.title}</strong>
+                      <span className="alarm-chip muted">{a.source} · {a.date}</span>
+                    </div>
+                    <p className="note" style={{margin:'8px 0 10px'}}>{a.summary}</p>
+                    <a href={a.url} target="_blank" rel="noreferrer noopener" className="route-link-btn" style={{display:'inline-block', textDecoration:'none'}}>기사 보기</a>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="card" style={{marginTop:0}}>
+              <div className="alarm3d-head">
+                <div>
                   <p className="eyebrow">LIVE GUIDANCE</p>
                   <h2 style={{margin:'4px 0 6px'}}>이동 중 안내</h2>
                   <p className="note" style={{margin:0}}>위치 권한을 허용하고 이동 중 안내를 켜면 현재 위치 기준으로 경로 이탈 감지 및 재추천을 수행합니다.</p>
@@ -2817,6 +2880,31 @@ export default function App() {
             <p className="note">
               역을 클릭하면 출발역/도착역으로 지정할 수 있습니다. 경로를 찾으면 추천 경로가 굵게 표시됩니다.
             </p>
+
+            <div className="guide-card" style={{marginBottom:12}}>
+              <h3 style={{marginTop:0}}>일반 지도앱/웹과의 차이점 (노선도 기준)</h3>
+              <div className="compare-table-wrap" style={{overflowX:'auto'}}>
+                <table className="compare-table" style={{width:'100%', borderCollapse:'collapse', minWidth:720}}>
+                  <thead>
+                    <tr>
+                      <th style={{textAlign:'left', padding:'10px 8px', borderBottom:'1px solid #dbe5f3'}}>구분</th>
+                      <th style={{textAlign:'left', padding:'10px 8px', borderBottom:'1px solid #dbe5f3'}}>NextPath</th>
+                      <th style={{textAlign:'left', padding:'10px 8px', borderBottom:'1px solid #dbe5f3'}}>일반 지도앱/웹</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {LINE_MAP_DIFF.map((row, i) => (
+                      <tr key={i}>
+                        <td style={{padding:'10px 8px', borderBottom:'1px solid #edf2f8', fontWeight:700, whiteSpace:'nowrap'}}>{row.category}</td>
+                        <td style={{padding:'10px 8px', borderBottom:'1px solid #edf2f8'}}>{row.nextpath}</td>
+                        <td style={{padding:'10px 8px', borderBottom:'1px solid #edf2f8'}}>{row.general}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="note" style={{marginTop:10}}>※ 일반 지도앱/웹은 서비스별 기능이 다를 수 있으며, 위 내용은 일반적인 경로 탐색/노선도 제공 서비스와의 기능 관점 비교입니다.</p>
+            </div>
             <div className="map-controls">
               <button type="button" className={mapStyle === "3d" ? "secondary active-btn" : "secondary"} onClick={() => setMapStyle("3d")}>
                 3D 지도
