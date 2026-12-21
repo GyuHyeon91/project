@@ -61,7 +61,7 @@ export default function App() {
   const [graphSource, setGraphSource] = useState("");
   const [isSample, setIsSample] = useState(true);
 
-  const [engine, setEngine] = useState("graph");
+  const [engine, setEngine] = useState("auto");
   const [originStation, setOriginStation] = useState("");
   const [destinationStation, setDestinationStation] = useState("");
   const [originLat, setOriginLat] = useState("");
@@ -1781,18 +1781,20 @@ export default function App() {
 
             <section className="card glass-card">
               <div className="steps">
-                <span><b>1</b> 출발</span>
-                <span><b>2</b> 도착</span>
-                <span><b>3</b> 마감</span>
-                <span><b>4</b> 대안 비교</span>
+                <span><b>1</b> 출발지</span>
+                <span><b>2</b> 도착지</span>
+                <span><b>3</b> 도착 시각</span>
+                <span><b>4</b> 경로 추천</span>
               </div>
               <label>
                 경로 엔진
                 <select value={engine} onChange={(e) => setEngine(e.target.value)}>
-                  <option value="graph">자체 지하철 그래프</option>
-                  <option value="auto">자동 (사용 가능한 엔진)</option>
+                  
+                  <option value="auto">자동 (표준/권장: 사용 가능한 엔진 자동 선택)</option>
                   <option value="odsay">ODsay (API 키 필요)</option>
                   <option value="tmap">TMAP 대중교통 (API 키 필요)</option>
+                  <option value="graph">자체 지하철 그래프 (보조/대체)</option>
+                
                 </select>
               </label>
 

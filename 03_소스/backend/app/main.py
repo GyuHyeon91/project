@@ -468,7 +468,7 @@ async def incidents_ws(websocket: WebSocket):
                         origin = {**origin, "lat": cur.get("lat"), "lng": cur.get("lng"), "label": origin.get("label") or "현재 위치"}
                     if disrupted or disrupted_lines or disrupted_modes:
                         payload = {
-                            "engine": context.get("engine") or "graph",
+                            "engine": context.get("engine") or "auto",
                             "origin_station": context.get("origin_station"),
                             "destination_station": context.get("destination_station"),
                             "origin": origin,
