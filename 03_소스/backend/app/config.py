@@ -49,6 +49,10 @@ def has_key(name: str) -> bool:
     return bool(get(name))
 
 
+def is_free_only() -> bool:
+    return get("FREE_ONLY_MODE", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def key_status() -> dict[str, bool]:
     """키 존재 여부만 반환합니다. 값 자체는 반환하지 않습니다."""
     names = [

@@ -77,6 +77,8 @@ class ODsayClient(BaseClient):
 
     @property
     def enabled(self) -> bool:
+        if config.is_free_only():
+            return False
         return bool(self.api_key)
 
     def get_routes(self, sx: float, sy: float, ex: float, ey: float, opt: int = 0, search_path_type: int = 0) -> list[dict]:
@@ -164,6 +166,8 @@ class TMAPClient(BaseClient):
 
     @property
     def enabled(self) -> bool:
+        if config.is_free_only():
+            return False
         return bool(self.app_key)
 
     def get_routes(self, sx: float, sy: float, ex: float, ey: float, count: int = 10) -> list[dict]:
@@ -243,6 +247,8 @@ class TMAPDrivingClient(BaseClient):
 
     @property
     def enabled(self) -> bool:
+        if config.is_free_only():
+            return False
         return bool(self.app_key)
 
     def get_taxi_estimate(self, sx: float, sy: float, ex: float, ey: float) -> dict:
@@ -580,6 +586,8 @@ class KakaoLocalClient(BaseClient):
 
     @property
     def enabled(self) -> bool:
+        if config.is_free_only():
+            return False
         return bool(self.api_key)
 
     def _headers(self) -> dict:
@@ -658,6 +666,8 @@ class SeoulArrivalClient(BaseClient):
 
     @property
     def enabled(self) -> bool:
+        if config.is_free_only():
+            return False
         return bool(self.api_key)
 
     def get_arrivals(self, station: str, rows: int = 15) -> list[dict]:
@@ -700,6 +710,8 @@ class SeoulPositionClient(BaseClient):
 
     @property
     def enabled(self) -> bool:
+        if config.is_free_only():
+            return False
         return bool(self.api_key)
 
     def get_positions(self, line_name: str) -> list[dict]:
