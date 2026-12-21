@@ -169,6 +169,23 @@ export default function App() {
     return [90,100,110,120].includes(v) ? v : 100;
   });
   useEffect(() => { localStorage.setItem('np_ui_scale', String(uiScale)); }, [uiScale]);
+  const [adminMode, setAdminMode] = useState(() => sessionStorage.getItem('np_admin') === '1');
+  function toggleAdminMode() {
+    if (adminMode) {
+      sessionStorage.removeItem('np_admin');
+      setAdminMode(false);
+      if (tab === 'status') setTab('search');
+      return;
+    }
+    const pin = window.prompt('관리자 PIN을 입력하세요.');
+    const expected = import.meta.env.VITE_ADMIN_PIN || 'nextpath2026';
+    if (pin && pin === expected) {
+      sessionStorage.setItem('np_admin', '1');
+      setAdminMode(true);
+    } else if (pin != null) {
+      alert('관리자 PIN이 올바르지 않습니다.');
+    }
+  }
   const [mapCongPoints, setMapCongPoints] = useState([]);
   const [congSegments, setCongSegments] = useState([]);
   const [mapLayerMsg, setMapLayerMsg] = useState("");
@@ -1463,7 +1480,7 @@ export default function App() {
                     </ul>
                   ) : <p className="note" style={{margin:0}}>주의사항 없음</p>}
                 </section>
-                <section className="guide-card">
+                {adminMode && (<section className="guide-card">
                   <h3 style={{marginTop:0}}>데이터 출처</h3>
                   <p className="note" style={{marginTop:0}}>설명 방식: {explain.method || rec.method || "-"} · 그래프 출처: {result?.graph_source || "-"}</p>
                   {sources.length ? (
@@ -1471,7 +1488,7 @@ export default function App() {
                       {sources.map((s, i) => <li key={i}>{s.name} — {s.fetched_at || "-"}</li>)}
                     </ul>
                   ) : <p className="note" style={{margin:0}}>출처 정보 없음</p>}
-                </section>
+                </section>)}
               </div>
 
               <div className="guide-foot">
@@ -1504,17 +1521,20 @@ export default function App() {
             <span className="ui-scale-value">{uiScale}%</span>
             <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.min(130, v + 10))}>A+</button>
           </div>
+          <button type="button" className="secondary" onClick={toggleAdminMode}>{adminMode ? '관리자 모드 종료' : '관리자'}</button>
+                        {adminMode && (
             <p className="data-badge">
-              {health.graph_is_sample ? "샘플 네트워크" : `실제 노선 데이터 ${health.graph_stations}개 역`}
+              {health.graph_is_sample ? "샘플 네트워크" : `실제 노선 데이터 ${health.graph_stations}개역`}
             </p>
+            )}
           </div>
           )}
-          <nav className="tabs">
+                    <nav className="tabs">
             {[
               ["search", "경로 찾기"],
               ["lines", "노선도"],
-              ["map", "지도 전용"],
-              ["status", "데이터 상태"],
+              ["map", "지도 활용"],
+              ...(adminMode ? [["status", "데이터 상태"]] : []),
             ].map(([key, label]) => (
               <button key={key} className={tab === key ? "tab active" : "tab"} onClick={() => setTab(key)}>
                 {label}
@@ -2945,7 +2965,7 @@ export default function App() {
           </section>
         )}
 
-        {tab === "status" && (
+        {tab === "status" && adminMode && (
           <section className="card">
             <h2>데이터 상태</h2>
             {health ? (
