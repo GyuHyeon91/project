@@ -1,0 +1,4 @@
+﻿# 도메인 연결 후 사용 (예: nextpath.example.com)
+nextpath.example.com {
+    reverse_proxy 127.0.0.1:8000
+}

@@ -494,13 +494,14 @@ export default function App() {
     }
     const id = navigator.geolocation.watchPosition(
       (pos) => {
-        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, ts: Date.now() };
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, heading: pos.coords.heading, ts: Date.now() };
         setUserPos(next);
         const cur = resultRef.current;
         const rec = cur?.routes?.find((r) => r.id === cur?.recommendation?.recommended_id) || cur?.routes?.[0];
         const d = minDistToRouteKm(next, rec);
         const now = Date.now();
-        if (d != null && d > 0.6 && now - lastAutoRerouteAtRef.current > 120000) {
+        const accuracyOk = !next.accuracy || next.accuracy <= 120;
+        if (accuracyOk && d != null && d > 0.6 && now - lastAutoRerouteAtRef.current > 120000) {
           lastAutoRerouteAtRef.current = now;
           const suggestion = {
             reason: "route_deviation",
