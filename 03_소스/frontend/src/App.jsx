@@ -1235,6 +1235,37 @@ export default function App() {
     color: (mapData?.lines || []).find((l) => l.name === name)?.color || "#64748b",
     stations: lineStationOrder(name),
   }));
+
+  const navGuidance = useMemo(() => {
+    const cur = resultRef.current;
+    const rec = cur?.routes?.find((r) => r.id === cur?.recommendation?.recommended_id) || cur?.routes?.[0];
+    if (!rec || !userPos) return null;
+    const pts = [];
+    (rec.segments || []).forEach((seg, idx) => {
+      const candidates = [];
+      if (seg.from_lat != null && seg.from_lng != null) candidates.push({ lat: Number(seg.from_lat), lng: Number(seg.from_lng), label: seg.from || seg.from_station || `구간 ${idx+1} 시작` });
+      (seg.path || []).forEach((p) => { if (p?.lat != null && p?.lng != null) candidates.push({ lat:Number(p.lat), lng:Number(p.lng), label: seg.to || seg.to_station || seg.line || `구간 ${idx+1}` }); });
+      if (seg.to_lat != null && seg.to_lng != null) candidates.push({ lat: Number(seg.to_lat), lng: Number(seg.to_lng), label: seg.to || seg.to_station || `구간 ${idx+1} 도착` });
+      candidates.forEach((p) => pts.push({ ...p, segIndex: idx, seg }));
+    });
+    if (!pts.length) return null;
+    let best = null;
+    for (const p of pts) {
+      const d = distKm(userPos.lat, userPos.lng, p.lat, p.lng);
+      if (!best || d < best.distanceKm) best = { ...p, distanceKm: d };
+    }
+    if (!best) return null;
+    const seg = best.seg || {};
+    const nextSeg = (rec.segments || [])[Math.min(best.segIndex + 1, (rec.segments || []).length - 1)] || seg;
+    return {
+      distanceKm: best.distanceKm,
+      currentLabel: best.label,
+      nextLabel: nextSeg?.to || nextSeg?.to_station || nextSeg?.line || '목적지',
+      line: seg.line || seg.mode || '',
+      mode: seg.mode || '',
+      instruction: `${seg.line || (seg.mode ? modeLabel(seg.mode) : '이동')} 구간 진행 중 · 다음 목표: ${nextSeg?.to || nextSeg?.to_station || '목적지'}`,
+    };
+  }, [userPos, result]);
   const toggleLine = (name) => {
     // 전체가 켜진 상태에서 노선을 누르면 그 노선만 표시하고, 다시 누르면 전체로 돌아갑니다.
     if (!selectedLines) {
@@ -1621,6 +1652,38 @@ export default function App() {
                   </div>
                 ))}
               </div>
+            </section>
+
+            <section className="card" style={{marginTop:0}}>
+              <div className="alarm3d-head">
+                <div>
+                  <p className="eyebrow">LIVE GUIDANCE</p>
+                  <h2 style={{margin:'4px 0 6px'}}>이동 중 안내</h2>
+                  <p className="note" style={{margin:0}}>위치 권한을 허용하고 이동 중 안내를 켜면 현재 위치 기준으로 경로 이탈 감지 및 재추천을 수행합니다.</p>
+                </div>
+                <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+                  <button type="button" className={navMode ? "secondary active-btn" : "secondary"} onClick={()=>setNavMode(v=>!v)}>{navMode ? '이동 중 안내 끄기' : '이동 중 안내 켜기'}</button>
+                  <label className="checkline"><input type="checkbox" checked={autoApplyReroute} onChange={(e)=>setAutoApplyReroute(e.target.checked)} />자동 우회 적용</label>
+                </div>
+              </div>
+              {navMode && !userPos && <p className="note">현재 위치를 확인하는 중입니다. 브라우저 위치 권한을 허용해 주세요.</p>}
+              {userPos && <p className="note">현재 위치: {userPos.lat.toFixed(5)}, {userPos.lng.toFixed(5)} (정확도 {Math.round(userPos.accuracy||0)}m)</p>}
+              {navGuidance && (
+                <div className="weather-alert level-info" style={{marginTop:10}}>
+                  <strong>다음 안내</strong>
+                  <span>{navGuidance.instruction} (현재 위치에서 약 {navGuidance.distanceKm.toFixed(2)}km)</span>
+                </div>
+              )}
+              {rerouteSuggestion && (
+                <div className="weather-alert level-warning" style={{marginTop:10}}>
+                  <strong>우회 안내</strong>
+                  <span>{rerouteSuggestion.message}</span>
+                  <div style={{display:'flex',gap:8,marginTop:8,flexWrap:'wrap'}}>
+                    <button type="button" className="primary" style={{width:'auto',padding:'8px 12px'}} onClick={applyRerouteSuggestion}>우회 적용</button>
+                    <button type="button" className="secondary" style={{margin:0}} onClick={dismissRerouteSuggestion}>무시</button>
+                  </div>
+                </div>
+              )}
             </section>
 
             <section className="card" style={{marginTop:0}}>
