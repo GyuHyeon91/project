@@ -178,10 +178,6 @@ export default function App() {
   const lastAutoRerouteAtRef = useRef(0);
   const autoApplyRef = useRef(true);
   useEffect(() => { autoApplyRef.current = autoApplyReroute; }, [autoApplyReroute]);
-  useEffect(() => { if (followMe) setNavMode(true); }, [followMe]);
-  useEffect(() => {
-    if (followMe && userPos) setFocusLoc({ lat: userPos.lat, lng: userPos.lng, ts: Date.now() });
-  }, [followMe, userPos?.lat, userPos?.lng, userPos?.ts]);
   const watchIdRef = useRef(null);
   const wsRef = useRef(null);
   const resultRef = useRef(null);
@@ -236,6 +232,11 @@ export default function App() {
   }
   const [mapCongPoints, setMapCongPoints] = useState([]);
   const [followMe, setFollowMe] = useState(false);
+
+  useEffect(() => { if (followMe) setNavMode(true); }, [followMe]);
+  useEffect(() => {
+    if (followMe && userPos) setFocusLoc({ lat: userPos.lat, lng: userPos.lng, ts: Date.now() });
+  }, [followMe, userPos?.lat, userPos?.lng, userPos?.ts]);
   const [congSegments, setCongSegments] = useState([]);
   const [mapLayerMsg, setMapLayerMsg] = useState("");
   const [showStations, setShowStations] = useState(true);
