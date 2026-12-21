@@ -1510,30 +1510,20 @@ export default function App() {
             <p className="brand-tagline">새로운 경로를 탐색하여 희망의 길로 안내하다</p>
           </div>
         </div>
-        <div className="topbar-side">
-          {health && (
+                <div className="topbar-side">
+          {health && adminMode && (
             <div style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
-            <button type="button" className="secondary" onClick={() => setMobileMode(v=>!v)}>{mobileMode ? "데스크톱 모드" : "모바일 모드"}</button>
-
-          <div className="ui-scale-controls" aria-label="화면 크기 조절">
-            <span className="ui-scale-label">글자/화면</span>
-            <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.max(90, v - 10))}>A-</button>
-            <span className="ui-scale-value">{uiScale}%</span>
-            <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.min(130, v + 10))}>A+</button>
-          </div>
-          <button type="button" className="secondary" onClick={toggleAdminMode}>{adminMode ? '관리자 모드 종료' : '관리자'}</button>
-                        {adminMode && (
-            <p className="data-badge">
-              {health.graph_is_sample ? "샘플 네트워크" : `실제 노선 데이터 ${health.graph_stations}개역`}
-            </p>
-            )}
-          </div>
+              <p className="data-badge">
+                {health.graph_is_sample ? "샘플 네트워크" : `실제 노선 데이터 ${health.graph_stations}개역`}
+              </p>
+            </div>
           )}
                     <nav className="tabs">
             {[
               ["search", "경로 찾기"],
               ["lines", "노선도"],
               ["map", "지도 활용"],
+              ["options", "옵션"],
               ...(adminMode ? [["status", "데이터 상태"]] : []),
             ].map(([key, label]) => (
               <button key={key} className={tab === key ? "tab active" : "tab"} onClick={() => setTab(key)}>
@@ -1585,10 +1575,10 @@ export default function App() {
                   <h2>실시간 운행 알람</h2>
                   <p className="note">실제 알림 소스 상태와 활성 알림만 표시합니다.</p>
                 </div>
-                <div className={`alarm-live-pill ${incidentSources?.seoul_metro_ntce?.ok ? "ok" : "warn"}`}>
+                {adminMode && (<div className={`alarm-live-pill ${incidentSources?.seoul_metro_ntce?.ok ? "ok" : "warn"}`}>
                   <span className="alarm-live-dot" />
                   {incidentSources?.seoul_metro_ntce?.ok ? "LIVE" : "SOURCE CHECK"}
-                </div>
+                </div>)}
               </div>
 
               <div className="alarm-kpis">
@@ -1598,7 +1588,7 @@ export default function App() {
                 </div>
                 <div className="alarm-kpi">
                   <span className="alarm-kpi-label">데이터 소스</span>
-                  <strong className="alarm-kpi-value small">{incidentSources?.seoul_metro_ntce?.ok ? "정상" : "점검 필요"}</strong>
+                  <strong className="alarm-kpi-value small">{adminMode ? (incidentSources?.seoul_metro_ntce?.ok ? "정상" : "점검 필요") : "관리자 전용"}</strong>
                 </div>
                 <div className="alarm-kpi">
                   <span className="alarm-kpi-label">마지막 확인</span>
@@ -1608,7 +1598,7 @@ export default function App() {
 
               <div className="alarm-source-bar">
                 <span className="alarm-source-name">서울교통공사 지하철알림정보</span>
-                <span className="alarm-source-msg">{incidentSources?.seoul_metro_ntce?.message || "상태 확인 중..."}</span>
+                {adminMode && (<span className="alarm-source-msg">{incidentSources?.seoul_metro_ntce?.message || "상태 확인 중..."}</span>)}
               </div>
 
               {alarmNotice && <div className="weather-alert level-high"><strong>경로 알림</strong><span>{alarmNotice}</span></div>}
@@ -1747,7 +1737,7 @@ export default function App() {
                       <div style={{display:'grid',gap:8}}>
                         {(boardData.bus.positions||[]).slice(0,5).map((b,i)=>(
                           <div key={i} style={{border:'1px solid #e5eaf2',borderRadius:10,padding:'8px 10px'}}>
-                            <strong>{b.route_name || b.route_id || '버스'}</strong> <span className="note">{b.plate_no || ''} {b.remain_sec ? `약 ${Math.round(b.remain_sec/60)}분` : ''}</span>
+                            <strong>{b.route_name || b.route || b.route_id || '버스'}</strong>{b.vehicle_no ? ` ${b.vehicle_no}` : ''} <span className="note">{b.station ? `정류장ID ${b.station}` : ''}{b.nodeord ? ` · ${b.nodeord}번째` : ''}{b.remain_sec ? ` · 약 ${Math.round(b.remain_sec/60)}분` : ''}{b.congestion ? ` · 혼잡도 ${b.congestion}` : ''}</span>
                           </div>
                         ))}
                       </div>
@@ -1997,7 +1987,7 @@ export default function App() {
                       </p>
                     ))
                   ) : (
-                    <p className="note">현재 활성 알림이 없습니다. {incidentSources?.seoul_metro_ntce?.message || ""}</p>
+                    <p className="note">현재 활성 알림이 없습니다. {adminMode ? (incidentSources?.seoul_metro_ntce?.message || "") : ""}</p>
                   )}
                 </section>
                 <section className="card data-panel-card">
@@ -2157,7 +2147,7 @@ export default function App() {
               : "실시간 혼잡도 데이터 없음";
             const incidentLine = incidents.length
               ? incidents.slice(0, 3).map((i) => `[${(i.lines||[]).join(",") || "알림"}] ${i.title || i.message || "특이사항"}`).join(" | ")
-              : (incidentSources?.seoul_metro_ntce?.ok ? "현재 특이사항 없음" : `특이사항 소스 확인 필요: ${incidentSources?.seoul_metro_ntce?.message || "상태 미확인"}`);
+              : (adminMode ? (incidentSources?.seoul_metro_ntce?.ok ? "현재 특이사항 없음" : `특이사항 소스 확인 필요: ${incidentSources?.seoul_metro_ntce?.message || "상태 미확인"}`) : "특이사항 정보는 관리자 확인 후 표시됩니다.");
             const reasons = result?.recommendation?.reasons || [];
             const explain = result?.recommendation?.llm_explanation || result?.recommendation?.explanation || "";
             const guidanceText = [
@@ -2962,6 +2952,44 @@ export default function App() {
                 )}
               </div>
             )}
+          </section>
+        )}
+
+        {tab === "options" && (
+          <section className="card">
+            <p className="eyebrow">OPTIONS</p>
+            <h2 style={{marginTop:4}}>옵션</h2>
+            <p className="note">화면/안내/관리자 설정을 조절합니다.</p>
+
+            <div className="grid2" style={{marginTop:12}}>
+              <div className="guide-card">
+                <h3 style={{marginTop:0}}>화면 설정</h3>
+                <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:12}}>
+                  <button type="button" className="secondary" onClick={() => setMobileMode(v=>!v)}>{mobileMode ? "데스크톱 보기" : "모바일 보기"}</button>
+                </div>
+                <div className="ui-scale-controls" aria-label="화면 크기 조절">
+                  <span className="ui-scale-label">글자/화면</span>
+                  <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.max(90, v - 10))}>A-</button>
+                  <span className="ui-scale-value">{uiScale}%</span>
+                  <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.min(130, v + 10))}>A+</button>
+                </div>
+              </div>
+
+              <div className="guide-card">
+                <h3 style={{marginTop:0}}>안내/알림 설정</h3>
+                <div style={{display:'grid',gap:10}}>
+                  <button type="button" className="secondary" onClick={() => { try { localStorage.removeItem('np_guide_dismissed'); } catch {} setShowGuide(true); }}>사용 안내 다시 보기</button>
+                  <label className="checkline"><input type="checkbox" checked={autoApplyReroute} onChange={(e)=>setAutoApplyReroute(e.target.checked)} />우회 경로 자동 적용</label>
+                  <label className="checkline"><input type="checkbox" checked={boardAuto} onChange={(e)=>setBoardAuto(e.target.checked)} />실시간 조회 30초 자동 갱신</label>
+                </div>
+              </div>
+            </div>
+
+            <div className="guide-card" style={{marginTop:12}}>
+              <h3 style={{marginTop:0}}>관리자</h3>
+              <p className="note">데이터 상태/출처 정보는 관리자 모드에서만 표시됩니다.</p>
+              <button type="button" className="secondary" onClick={toggleAdminMode}>{adminMode ? '관리자 모드 종료' : '관리자 모드 진입'}</button>
+            </div>
           </section>
         )}
 
