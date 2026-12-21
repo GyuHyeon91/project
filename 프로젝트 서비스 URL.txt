@@ -1,10 +1,1 @@
-[프로젝트 서비스 URL]
-- 배포 URL(실서비스): http://18.206.209.100:8000/
-- 헬스체크: http://18.206.209.100:8000/api/health
-- 로컬 실행 URL: http://127.0.0.1:8000/
-- 로컬 실행 명령(권장):
-  1) cd 03_소스/frontend && npm install && npm run build
-  2) cd ../backend && pip install -r requirements.txt
-  3) python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-
-※ PWA/GPS 확인은 HTTPS 배포 환경에서 테스트 권장.
+http://34.198.57.109:8000/

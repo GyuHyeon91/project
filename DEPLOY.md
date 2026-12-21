@@ -1,39 +1,64 @@
-﻿# 배포 가이드 (NextPath)
+# 배포 가이드 (NextPath)
 
-## 1) Docker (권장)
-이 저장소는 `Dockerfile`에서 프론트 빌드(`03_소스/frontend`) + 백엔드(FastAPI) + 데이터셋(`04_데이터셋`)을 함께 묶습니다.
+## 현재 배포 정보
+- 서비스 URL: `http://34.198.57.109:8000/`
+- 서버: AWS EC2 (Ubuntu, Docker)
+- 컨테이너 이름: `nextpath`
+- 포트: `8000`
 
-### 로컬/서버 Docker 실행
+> 참고: EC2 퍼블릭 IP가 변경되면 URL도 함께 변경됩니다. (Elastic IP 사용 권장)
+
+## 1) 수동 배포 (EC2 Ubuntu 터미널)
+EC2에 SSH 또는 EC2 Instance Connect로 접속한 뒤 실행합니다.
+
 ```bash
+cd ~/project
+git pull origin main
 docker build -t nextpath .
-docker run --rm -p 8000:8000 --env-file .env nextpath
+docker stop nextpath || true
+docker rm nextpath || true
+docker run -d --name nextpath -p 8000:8000 --env-file .env --restart unless-stopped nextpath
+docker logs nextpath --tail 50
 ```
-- 접속: `http://localhost:8000`
-- 헬스체크: `http://localhost:8000/api/health`
 
-## 2) Render
-- `render.yaml` 포함 (Blueprint)
-- Render에서 저장소 연결 후 Blueprint 배포
-- 환경변수(대시보드에서 입력): `ODSAY_API_KEY`, `SEOUL_SUBWAY_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, `KAKAO_REST_API_KEY`, `TMAP_APP_KEY`, `LLM_API_KEY`, `LLM_MODEL`
-
-## 3) Railway
-- `railway.json` + `Dockerfile` 포함 (Dockerfile 빌더 사용)
-- Railway에서 저장소 연결 후 배포
-- 환경변수에 `.env` 값 설정
-- `PORT`는 플랫폼이 주입하는 값을 사용
-
-## 4) 수동 배포(단일 서버)
+확인:
 ```bash
-cd 03_소스/frontend
-npm ci
-npm run build
-
-cd ../backend
-pip install -r requirements.txt
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+docker ps
+curl http://127.0.0.1:8000/api/health
 ```
 
-## 주의사항
-- `.env`(API 키)는 커밋하지 않습니다.
-- PWA/모바일 위치(GPS)는 HTTPS 환경에서 정상 동작합니다.
-- 실시간 지하철 도착/위치 기능은 서울 실시간 전용 키 권한이 필요합니다(ERROR-338 발생 시 키 권한 확인).
+## 2) GitHub Actions 자동 배포
+워크플로: `.github/workflows/deploy-ec2.yml`
+
+`main` 브랜치 push 시 EC2에 SSH 접속해 자동 배포합니다.
+
+필요한 GitHub Secrets:
+- `EC2_HOST` : EC2 퍼블릭 IP 또는 도메인 (예: `34.198.57.109`)
+- `EC2_USER` : 보통 `ubuntu`
+- `EC2_SSH_KEY` : PEM 개인키 내용
+- `EC2_PORT` : 보통 `22` (선택)
+
+## 3) 무료 HTTPS 배포 (선택)
+DuckDNS(무료 도메인) + Caddy(무료 HTTPS) 구성 파일:
+- `Caddyfile`
+- `docker-compose.https.yml`
+
+실행 예시(EC2):
+```bash
+cd ~/project
+git pull origin main
+docker compose -f docker-compose.https.yml up -d --build
+docker compose -f docker-compose.https.yml ps
+```
+
+사전 조건:
+- DuckDNS 도메인 발급 및 EC2 IP 연결
+- 보안 그룹 인바운드 `80`, `443` 허용
+- `Caddyfile`의 도메인을 실제 DuckDNS 도메인으로 변경
+
+## 4) 점검 체크리스트
+- [ ] `http://<서버IP>:8000/` 접속 확인
+- [ ] `/api/health` 응답 확인
+- [ ] 경로 추천/실시간 조회/안전안내문자/노선도 화면 확인
+- [ ] `FREE_ONLY_MODE` 및 API 키 상태 확인
+- [ ] IP 변경 시 `프로젝트 서비스 URL.txt`, GitHub Secrets(`EC2_HOST`) 갱신
