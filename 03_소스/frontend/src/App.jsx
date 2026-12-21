@@ -2882,30 +2882,6 @@ export default function App() {
               역을 클릭하면 출발역/도착역으로 지정할 수 있습니다. 경로를 찾으면 추천 경로가 굵게 표시됩니다.
             </p>
 
-            <div className="guide-card" style={{marginBottom:12}}>
-              <h3 style={{marginTop:0}}>일반 지도앱/웹과의 차이점 (노선도 기준)</h3>
-              <div className="compare-table-wrap" style={{overflowX:'auto'}}>
-                <table className="compare-table" style={{width:'100%', borderCollapse:'collapse', minWidth:720}}>
-                  <thead>
-                    <tr>
-                      <th style={{textAlign:'left', padding:'10px 8px', borderBottom:'1px solid #dbe5f3'}}>구분</th>
-                      <th style={{textAlign:'left', padding:'10px 8px', borderBottom:'1px solid #dbe5f3'}}>NextPath</th>
-                      <th style={{textAlign:'left', padding:'10px 8px', borderBottom:'1px solid #dbe5f3'}}>일반 지도앱/웹</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {LINE_MAP_DIFF.map((row, i) => (
-                      <tr key={i}>
-                        <td style={{padding:'10px 8px', borderBottom:'1px solid #edf2f8', fontWeight:700, whiteSpace:'nowrap'}}>{row.category}</td>
-                        <td style={{padding:'10px 8px', borderBottom:'1px solid #edf2f8'}}>{row.nextpath}</td>
-                        <td style={{padding:'10px 8px', borderBottom:'1px solid #edf2f8'}}>{row.general}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="note" style={{marginTop:10}}>※ 일반 지도앱/웹은 서비스별 기능이 다를 수 있으며, 위 내용은 일반적인 경로 탐색/노선도 제공 서비스와의 기능 관점 비교입니다.</p>
-            </div>
             <div className="map-controls">
               <button type="button" className={mapStyle === "3d" ? "secondary active-btn" : "secondary"} onClick={() => setMapStyle("3d")}>
                 3D 지도
