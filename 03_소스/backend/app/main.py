@@ -458,22 +458,33 @@ async def incidents_ws(websocket: WebSocket):
                     for m in fresh:
                         sent_reroute_ids.add(m["id"])
                     disrupted = sorted({s for m in fresh for s in (m.get("matched_stations") or m.get("stations") or [])})
-                    if disrupted:
+                    disrupted_lines = sorted({l for m in fresh for l in (m.get("matched_lines") or m.get("lines") or []) if l})
+                    disrupted_modes = sorted({str(md).upper() for m in fresh for md in (m.get("matched_modes") or m.get("modes") or []) if md})
+                    # 현재 위치가 전달되면 출발 좌표로 사용해 우회 경로를 재계산
+                    origin = context.get("origin") or {}
+                    cur = context.get("current_location") or {}
+                    if cur.get("lat") is not None and cur.get("lng") is not None:
+                        origin = {**origin, "lat": cur.get("lat"), "lng": cur.get("lng"), "label": origin.get("label") or "현재 위치"}
+                    if disrupted or disrupted_lines or disrupted_modes:
                         payload = {
                             "engine": context.get("engine") or "graph",
                             "origin_station": context.get("origin_station"),
                             "destination_station": context.get("destination_station"),
-                            "origin": context.get("origin") or {},
+                            "origin": origin,
                             "destination": context.get("destination") or {},
                             "include_walk_taxi": context.get("include_walk_taxi", True),
                             "include_weather": context.get("include_weather", True),
                             "disrupted_stations": disrupted,
+                            "disrupted_lines": disrupted_lines,
+                            "disrupted_modes": disrupted_modes,
                         }
                         result = recommend(payload)
                         await websocket.send_json({
                             "type": "reroute",
                             "incidents": fresh,
                             "disrupted_stations": disrupted,
+                            "disrupted_lines": disrupted_lines,
+                            "disrupted_modes": disrupted_modes,
                             "recommendation": result,
                         })
                     else:

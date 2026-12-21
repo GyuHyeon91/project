@@ -103,14 +103,16 @@ def test_seoul_arrival_parse_and_error():
 
 def test_bus_position_parse():
     def transport(method, url, headers, body):
-        if "getRouteNoList" in url:
-            payload = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [
-                {"routeid": "100100001", "routeno": "542"},
-            ]}}}}
+        if "getBusRouteList" in url:
+            payload = {"msgHeader": {"headerCd": "0", "headerMsg": "정상"}, "msgBody": {"itemList": [
+                {"busRouteId": "100100001", "busRouteNm": "542", "busRouteAbrv": "542"},
+            ]}}
+        elif "getBusPosByRtid" in url:
+            payload = {"msgHeader": {"headerCd": "0", "headerMsg": "정상"}, "msgBody": {"itemList": [
+                {"busRouteNm": "542", "gpsY": "37.498", "gpsX": "127.028", "plainNo": "서울74사1234", "sectOrd": "10", "stopFlag": "0", "dataTm": "20261216170000"},
+            ]}}
         else:
-            payload = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [
-                {"routenm": "542", "gpslati": "37.498", "gpslong": "127.028", "vehicleno": "서울74사1234", "nodenm": "강남역"},
-            ]}}}}
+            payload = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": []}}}}
         return 200, json.dumps(payload).encode("utf-8")
 
     client = BusPositionClient(service_key="k", transport=transport)

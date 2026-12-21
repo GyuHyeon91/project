@@ -1,0 +1,28 @@
+﻿name: Deploy to EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_PORT || 22 }}
+          script: |
+            set -e
+            cd ~/project
+            git pull origin main
+            docker build -t nextpath .
+            docker stop nextpath || true
+            docker rm nextpath || true
+            docker run -d --name nextpath -p 8000:8000 --env-file .env --restart unless-stopped nextpath
+            docker image prune -f
+            docker ps --filter name=nextpath

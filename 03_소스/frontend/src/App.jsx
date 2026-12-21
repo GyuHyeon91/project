@@ -117,6 +117,13 @@ export default function App() {
   const [incidents, setIncidents] = useState([]);
   const [incidentSources, setIncidentSources] = useState(null);
   const [alarmNotice, setAlarmNotice] = useState("");
+  const [navMode, setNavMode] = useState(false);
+  const [userPos, setUserPos] = useState(null);
+  const [rerouteSuggestion, setRerouteSuggestion] = useState(null);
+  const [autoApplyReroute, setAutoApplyReroute] = useState(true);
+  const lastAutoRerouteAtRef = useRef(0);
+  const autoApplyRef = useRef(true);
+  useEffect(() => { autoApplyRef.current = autoApplyReroute; }, [autoApplyReroute]);
   const watchIdRef = useRef(null);
   const wsRef = useRef(null);
   const resultRef = useRef(null);
@@ -392,6 +399,90 @@ export default function App() {
     };
   }, []);
 
+  function distKm(aLat, aLng, bLat, bLng) {
+    const R = 6371;
+    const toRad = (x) => (x * Math.PI) / 180;
+    const dLat = toRad(bLat - aLat);
+    const dLng = toRad(bLng - aLng);
+    const s1 = Math.sin(dLat / 2) ** 2;
+    const s2 = Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(s1 + s2));
+  }
+
+  function minDistToRouteKm(pos, route) {
+    if (!pos || !route) return null;
+    const pts = [];
+    (route.segments || []).forEach((seg) => {
+      if (seg.from_lat != null && seg.from_lng != null) pts.push([Number(seg.from_lat), Number(seg.from_lng)]);
+      if (seg.to_lat != null && seg.to_lng != null) pts.push([Number(seg.to_lat), Number(seg.to_lng)]);
+      (seg.path || []).forEach((p) => { if (p?.lat != null && p?.lng != null) pts.push([Number(p.lat), Number(p.lng)]); });
+    });
+    if (!pts.length && route.stations?.length) return null;
+    if (!pts.length) return null;
+    let min = Infinity;
+    for (const [lat, lng] of pts) {
+      const d = distKm(pos.lat, pos.lng, lat, lng);
+      if (d < min) min = d;
+    }
+    return Number.isFinite(min) ? min : null;
+  }
+
+  async function applyRerouteSuggestion() {
+    if (!rerouteSuggestion) return;
+    if (rerouteSuggestion.recommendation) {
+      setResult(rerouteSuggestion.recommendation);
+      setAlarmNotice(`우회 경로를 적용했습니다: ${(rerouteSuggestion.incidents || []).map((i)=>i.title).join(", ")}`);
+    } else {
+      await search(rerouteSuggestion.disruptedStations || [], {
+        disruptedLines: (rerouteSuggestion.disruptedLines || []).join(","),
+        disruptedModes: (rerouteSuggestion.disruptedModes || []).join(","),
+      });
+    }
+    setRerouteSuggestion(null);
+  }
+
+  function dismissRerouteSuggestion() {
+    setRerouteSuggestion(null);
+  }
+
+  useEffect(() => {
+    if (!navMode) return;
+    if (!navigator.geolocation) {
+      setAlarmNotice("이 브라우저는 위치 추적을 지원하지 않습니다.");
+      return;
+    }
+    const id = navigator.geolocation.watchPosition(
+      (pos) => {
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, ts: Date.now() };
+        setUserPos(next);
+        const cur = resultRef.current;
+        const rec = cur?.routes?.find((r) => r.id === cur?.recommendation?.recommended_id) || cur?.routes?.[0];
+        const d = minDistToRouteKm(next, rec);
+        const now = Date.now();
+        if (d != null && d > 0.6 && now - lastAutoRerouteAtRef.current > 120000) {
+          lastAutoRerouteAtRef.current = now;
+          const suggestion = {
+            reason: "route_deviation",
+            message: `현재 위치가 추천 경로에서 약 ${d.toFixed(2)}km 벗어났습니다. 현재 위치 기준으로 경로를 다시 추천할 수 있습니다.`,
+            disruptedStations: [],
+            disruptedLines: [],
+            disruptedModes: [],
+          };
+          setRerouteSuggestion(suggestion);
+          setAlarmNotice(suggestion.message);
+          if (navigator.vibrate) try { navigator.vibrate([120, 60, 120]); } catch {}
+          if (autoApplyReroute) {
+            // 현재 위치를 출발지로 반영해 자동 재추천
+            search(undefined, { originLat: next.lat, originLng: next.lng });
+          }
+        }
+      },
+      () => setAlarmNotice("위치 권한을 확인할 수 없어 이동 중 자동 안내를 사용할 수 없습니다."),
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [navMode, autoApplyReroute]);
+
   async function search(overrideDisrupted = null, overrides = {}) {
     setError("");
     setLoading(true);
@@ -496,6 +587,8 @@ export default function App() {
           lng: destLng === "" ? undefined : Number(destLng),
           label: destQuery || undefined,
         },
+        current_location: userPos ? { lat: userPos.lat, lng: userPos.lng, accuracy: userPos.accuracy } : undefined,
+        nav_mode: navMode,
       }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -519,16 +612,18 @@ export default function App() {
             );
             if (affected.length) {
               affected.forEach((i) => reroutedRef.current.add(i.id));
-              if (affected.length) {
-              affected.forEach((i) => reroutedRef.current.add(i.id));
               const disruptedNow = [...new Set(affected.flatMap((i) => i.stations || []))];
               const disruptedLinesNow = [...new Set(affected.flatMap((i) => i.lines || (i.line ? [i.line] : [])).filter(Boolean))];
               const disruptedModesNow = [...new Set(affected.flatMap((i) => i.modes || (i.mode ? [i.mode] : [])).filter(Boolean))];
               if (disruptedLinesNow.length) setDisruptedLines((prev) => [...new Set([...String(prev||"").split(",").map((s)=>s.trim()).filter(Boolean), ...disruptedLinesNow])].join(","));
               if (disruptedModesNow.length) setDisruptedModes((prev) => [...new Set([...String(prev||"").split(",").map((s)=>s.trim()).filter(Boolean), ...disruptedModesNow])].join(","));
-              setAlarmNotice(`자동 감지된 사고/통제 알림으로 경로를 다시 추천합니다: ${affected.map((i) => i.title).join(", ")}`);
-              search(disruptedNow, { disruptedLines: disruptedLinesNow.join(","), disruptedModes: disruptedModesNow.join(",") });
-            }
+              const msg = `자동 감지된 사고/통제 알림으로 경로를 다시 추천합니다: ${affected.map((i) => i.title).join(", ")}`;
+              setAlarmNotice(msg);
+              setRerouteSuggestion({ reason: 'incident', message: msg, incidents: affected, disruptedStations: disruptedNow, disruptedLines: disruptedLinesNow, disruptedModes: disruptedModesNow });
+              if (navigator.vibrate) try { navigator.vibrate([100,50,100]); } catch {}
+              if (autoApplyReroute) {
+                search(disruptedNow, { disruptedLines: disruptedLinesNow.join(","), disruptedModes: disruptedModesNow.join(",") });
+              }
             }
           }
         } catch {}
@@ -547,12 +642,20 @@ export default function App() {
             setIncidents(data.incidents || []);
             setIncidentSources(data.sources || null);
           } else if (data.type === "reroute") {
-            setResult(data.recommendation);
-            setAlarmNotice(`이동 경로에 영향을 주는 알림을 받아 대안 경로를 다시 추천했습니다: ${(data.incidents || []).map((i) => i.title).join(", ")}`);
+            const msg = `이동 경로에 영향을 주는 알림을 받아 대안 경로를 다시 추천했습니다: ${(data.incidents || []).map((i) => i.title).join(", ")}`;
+            setAlarmNotice(msg);
             (data.incidents || []).forEach((i) => reroutedRef.current.add(i.id));
-            setTimeout(() => document.querySelector(".route-cards")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+            setRerouteSuggestion({ reason: 'incident_ws', message: msg, incidents: data.incidents || [], recommendation: data.recommendation, disruptedStations: data.disrupted_stations || [], disruptedLines: data.disrupted_lines || [], disruptedModes: data.disrupted_modes || [] });
+            if (navigator.vibrate) try { navigator.vibrate([120,60,120]); } catch {}
+            if (autoApplyRef.current) {
+              setResult(data.recommendation);
+              setTimeout(() => document.querySelector(".route-cards")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+            }
           } else if (data.type === "affected") {
-            setAlarmNotice(`이동 경로에 영향을 주는 알림: ${(data.incidents || []).map((i) => i.title).join(", ")}`);
+            const msg = `이동 경로에 영향을 주는 알림: ${(data.incidents || []).map((i) => i.title).join(", ")}`;
+            setAlarmNotice(msg);
+            setRerouteSuggestion({ reason: 'incident_affected', message: msg, incidents: data.incidents || [] });
+            if (navigator.vibrate) try { navigator.vibrate([80]); } catch {}
           }
         } catch {}
       };
@@ -1008,6 +1111,55 @@ export default function App() {
     return names;
   }, [mapData]);
   const effectiveLines = selectedLines ?? lineNames;
+
+  function lineStationOrder(lineName) {
+    const line = (mapData?.lines || []).find((l) => l.name === lineName);
+    const edges = line?.edges || [];
+    if (!edges.length) return [];
+    const adj = new Map();
+    for (const [a,b] of edges) {
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a).push(b);
+      adj.get(b).push(a);
+    }
+    for (const [k,v] of adj.entries()) adj.set(k, [...new Set(v)].sort((x,y)=>x.localeCompare(y,'ko')));
+    // endpoint 우선(분기 노선은 가장 끝점 같은 노드에서 시작)
+    const nodes = [...adj.keys()].sort((a,b)=>a.localeCompare(b,'ko'));
+    const endpoints = nodes.filter((n) => (adj.get(n) || []).length === 1);
+    const start = endpoints[0] || nodes[0];
+    const ordered = [];
+    const seen = new Set();
+    let cur = start;
+    let prev = null;
+    while (cur && !seen.has(cur)) {
+      ordered.push(cur);
+      seen.add(cur);
+      const nexts = (adj.get(cur) || []).filter((n) => n !== prev);
+      const next = nexts.find((n) => !seen.has(n)) || null;
+      prev = cur;
+      cur = next;
+    }
+    // 남은 노드(순환/분기) 추가
+    for (const n of nodes) {
+      if (seen.has(n)) continue;
+      // 연결된 미방문 체인 이어붙이기
+      const stack = [n];
+      while (stack.length) {
+        const x = stack.shift();
+        if (seen.has(x)) continue;
+        seen.add(x); ordered.push(x);
+        for (const y of (adj.get(x) || [])) if (!seen.has(y)) stack.push(y);
+      }
+    }
+    return ordered;
+  }
+
+  const selectedLineOrders = (selectedLines && selectedLines.length ? selectedLines : []).map((name) => ({
+    name,
+    color: (mapData?.lines || []).find((l) => l.name === name)?.color || "#64748b",
+    stations: lineStationOrder(name),
+  }));
   const toggleLine = (name) => {
     // 전체가 켜진 상태에서 노선을 누르면 그 노선만 표시하고, 다시 누르면 전체로 돌아갑니다.
     if (!selectedLines) {
@@ -2431,6 +2583,26 @@ export default function App() {
                     </button>
                   );
                 })}
+              </div>
+            )}
+            {selectedLines && selectedLines.length > 0 && (
+              <div className="card" style={{ marginTop: 12, padding: 16 }}>
+                <h3 style={{ marginTop: 0, marginBottom: 8 }}>선택한 노선 역 순서</h3>
+                <p className="note" style={{ marginTop: 0 }}>선택한 호선의 역 이름을 노선 연결 순서대로 표시합니다. 분기 노선은 연결 순서를 기준으로 이어서 표시됩니다.</p>
+                <div style={{ display: "grid", gap: 12 }}>
+                  {selectedLineOrders.map((line) => (
+                    <div key={line.name} style={{ border: "1px solid #e5eaf2", borderRadius: 12, padding: 12, background: "#fff" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                        <span className="line-dot" style={{ background: line.color, width: 12, height: 12, borderRadius: 999, display: "inline-block" }} />
+                        <strong>{line.name}</strong>
+                        <span className="note" style={{ margin: 0 }}>({line.stations.length}개 역)</span>
+                      </div>
+                      <div style={{ fontSize: 14, lineHeight: 1.8, color: "#243b53", overflowWrap: "anywhere" }}>
+                        {line.stations.length ? line.stations.join(" → ") : "역 순서 정보를 표시할 수 없습니다."}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             <div className="fav-row" style={{ marginTop: 10 }}>
