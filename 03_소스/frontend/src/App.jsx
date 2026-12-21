@@ -1329,8 +1329,8 @@ export default function App() {
             <div className="guide-head">
               <div>
                 <p className="eyebrow">WELCOME TO NEXTPATH</p>
-                <h2>넥스트패스 사용 안내</h2>
-                <p className="guide-sub">처음 이용하시는 분을 위해 기본 사용 과정과 주요 기능을 안내합니다.</p>
+                <h2>NextPath 사용 안내</h2>
+                <p className="guide-sub">단순 지도 앱이 아니라, 실시간 데이터와 경로 계산을 결합해 이동 경로를 추천·재안내하는 NextPath의 핵심 기능을 안내합니다.</p>
               </div>
               <button type="button" className="guide-close" onClick={() => closeGuide(false)} aria-label="닫기">×</button>
             </div>
@@ -1338,30 +1338,50 @@ export default function App() {
             <div className="guide-grid">
               <section className="guide-card">
                 <div className="guide-step">1</div>
-                <h3>경로 찾기</h3>
-                <p>출발지/도착지를 검색하거나 역을 선택한 뒤 <strong>경로 추천</strong>을 누르세요. 시간·환승·요금·날씨/혼잡을 함께 비교할 수 있습니다.</p>
+                <h3>경로 추천 (핵심)</h3>
+                <p>출발지/도착지(역·장소)와 도착 희망 시각을 입력하면 <strong>예상 소요시간, 환승 횟수, 도보 거리, 날씨/혼잡 반영 점수</strong>를 기준으로 후보 경로를 비교하고 추천 경로를 제시합니다.</p>
               </section>
               <section className="guide-card">
                 <div className="guide-step">2</div>
-                <h3>지도/시뮬레이션 확인</h3>
-                <p>추천 경로를 선택하면 지도에 경로가 표시됩니다. <strong>경로 시뮬레이션</strong>으로 이동 흐름과 모드별 소요시간을 확인할 수 있습니다.</p>
+                <h3>추천 이유/주의사항 안내</h3>
+                <p>추천 결과에서 <strong>왜 이 경로가 추천됐는지</strong>, 환승·도보·혼잡·기상 주의사항, 사용한 데이터 출처/상태를 함께 확인할 수 있습니다. (추천 경로 안내 팝업 제공)</p>
               </section>
               <section className="guide-card">
                 <div className="guide-step">3</div>
-                <h3>실시간 정보 확인</h3>
-                <p><strong>실시간 운행 알람</strong>, 날씨/일기예보, 혼잡도, 정류장 정보를 확인하세요. 데이터가 없으면 실제 상태(없음/권한 필요)로 표시됩니다.</p>
+                <h3>실시간 변수 감지·자동 우회</h3>
+                <p>사고/지연/통제 알림이 현재 경로에 영향을 주면 자동으로 감지해 <strong>차질 역·노선·이동수단을 반영한 우회 경로를 재추천</strong>합니다. 사용자가 차질 조건을 직접 입력해 재조회할 수도 있습니다.</p>
               </section>
               <section className="guide-card">
                 <div className="guide-step">4</div>
-                <h3>추가 기능</h3>
-                <p>지도 레이어(날씨/혼잡/행정동), 모바일 모드, 역사 내부 안내, 음성 안내 옵션을 상황에 맞게 사용할 수 있습니다.</p>
+                <h3>실시간 조회/알림</h3>
+                <p><strong>지하철 도착정보·열차 위치·버스 위치</strong>를 서버 시간 기준으로 조회하고 자동 갱신할 수 있습니다. 도착 임박 시 안내 메시지/브라우저 알림(권한 허용 시)도 제공합니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">5</div>
+                <h3>노선도/역 순서 보기</h3>
+                <p>노선도 모드에서 호선을 선택하면 지도에 해당 노선을 표시하고, <strong>선택한 호선의 역 이름을 연결 순서대로 텍스트</strong>로 함께 출력합니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">6</div>
+                <h3>안전안내문자/기상·혼잡</h3>
+                <p>행정안전부 재난문자(안전안내문자)와 기상/혼잡/운행 알림을 실데이터로 조회해 표시합니다. 데이터가 없거나 권한이 없으면 <strong>목업 없이 상태 메시지</strong>로 안내합니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">7</div>
+                <h3>지도/실내 안내</h3>
+                <p>지도에서 경로, 날씨, 혼잡, 알림 레이어를 확인할 수 있습니다. 역사 내부 안내는 <strong>실내 지도/시설/경로 실데이터가 있을 때만</strong> 표시됩니다.</p>
+              </section>
+              <section className="guide-card">
+                <div className="guide-step">8</div>
+                <h3>모바일/PWA/화면 설정</h3>
+                <p>모바일 화면에 맞춘 레이아웃을 제공하며, <strong>글자/화면 크기 조절(A-/A+)</strong>, PWA 설치, 알림 권한 설정으로 앱처럼 사용할 수 있습니다.</p>
               </section>
             </div>
 
             <div className="guide-tips">
-              <span className="guide-tip">Tip. 장소 검색 후 지도 위치를 먼저 확인하세요.</span>
-              <span className="guide-tip">Tip. 통합 레이어는 실제 연동된 데이터만 표시됩니다.</span>
-              <span className="guide-tip">Tip. 실시간 위치/도착은 전용 API 키 권한이 필요할 수 있습니다.</span>
+              <span className="guide-tip">실데이터 원칙: 데이터 없음/권한 필요 시 가상 데이터 대신 상태를 표시</span>
+              <span className="guide-tip">자동 우회: 알림 감지 + 수동 차질 입력(역/노선/모드) 지원</span>
+              <span className="guide-tip">조회 기준: 실시간 패널은 서버 시간/갱신 시각을 함께 표시</span>
             </div>
 
             <div className="guide-foot">
