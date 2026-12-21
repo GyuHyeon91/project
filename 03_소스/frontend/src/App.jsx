@@ -126,6 +126,10 @@ export default function App() {
   const [safetyAlerts, setSafetyAlerts] = useState([]);
   const [safetyMsg, setSafetyMsg] = useState("");
   const [safetyUpdatedAt, setSafetyUpdatedAt] = useState("");
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceText, setVoiceText] = useState("");
+  const [voiceMsg, setVoiceMsg] = useState("");
+  const recognitionRef = useRef(null);
   const [alarmNotice, setAlarmNotice] = useState("");
   const [navMode, setNavMode] = useState(false);
   const [userPos, setUserPos] = useState(null);
@@ -577,6 +581,92 @@ export default function App() {
     await loadJson(`/api/favorites/${id}`, { method: "DELETE" }).catch(() => {});
     const data = await loadJson("/api/favorites").catch(() => ({ favorites: [] }));
     setFavorites(data.favorites || []);
+  }
+
+  function speakText(text) {
+    try {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "ko-KR";
+      window.speechSynthesis.speak(u);
+    } catch {}
+  }
+
+  function handleVoiceCommand(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return;
+    setVoiceText(text);
+    const t = text.replace(/\s+/g, " ").trim();
+    const lower = t.toLowerCase();
+
+    const routeMatch = t.match(/(.+?)(?:에서|부터)\s*(.+?)(?:까지|로|으로)?$/);
+    if (routeMatch) {
+      const o = routeMatch[1].replace(/출발지?|에서|부터/g, "").trim();
+      const d = routeMatch[2].replace(/도착지?|까지|로|으로/g, "").trim();
+      if (o) setOriginStation(o);
+      if (d) setDestinationStation(d);
+      setVoiceMsg(`음성 인식: 출발 ${o || '-'} / 도착 ${d || '-'}`);
+      speakText(`출발지 ${o || '미인식'}, 도착지 ${d || '미인식'}로 설정했습니다.`);
+      return;
+    }
+
+    const mOrigin = t.match(/(?:출발지|출발)\s*(?:은|는|:)?\s*(.+)/);
+    if (mOrigin) { const v = mOrigin[1].trim(); setOriginStation(v); setVoiceMsg(`출발지 설정: ${v}`); speakText(`출발지를 ${v}로 설정했습니다.`); return; }
+    const mDest = t.match(/(?:도착지|도착)\s*(?:은|는|:)?\s*(.+)/);
+    if (mDest) { const v = mDest[1].trim(); setDestinationStation(v); setVoiceMsg(`도착지 설정: ${v}`); speakText(`도착지를 ${v}로 설정했습니다.`); return; }
+
+    if (/(경로\s*추천|경로\s*검색|추천해줘|검색해줘)/.test(t)) { setVoiceMsg("음성 명령: 경로 추천 실행"); speakText("경로를 추천합니다."); search(); return; }
+    if (/(실시간\s*조회|도착\s*조회|버스\s*조회)/.test(t)) { setVoiceMsg("음성 명령: 실시간 조회 실행"); speakText("실시간 정보를 조회합니다."); loadRealtimeBoard(true); return; }
+    if (/(노선도|노선\s*도)/.test(t)) { setTab("lines"); setVoiceMsg("음성 명령: 노선도 탭 이동"); speakText("노선도 탭으로 이동합니다."); return; }
+    if (/(지도|맵)/.test(t)) { setTab("map"); setVoiceMsg("음성 명령: 지도 탭 이동"); speakText("지도 탭으로 이동합니다."); return; }
+    if (/(옵션|설정)/.test(t)) { setTab("options"); setVoiceMsg("음성 명령: 옵션 탭 이동"); speakText("옵션 탭으로 이동합니다."); return; }
+    if (/(데이터\s*상태|상태\s*탭)/.test(t)) { if (adminMode) { setTab("status"); setVoiceMsg("음성 명령: 데이터 상태 탭 이동"); speakText("데이터 상태 탭으로 이동합니다."); } else { setVoiceMsg("데이터 상태는 관리자만 볼 수 있습니다."); speakText("데이터 상태는 관리자만 볼 수 있습니다."); } return; }
+    if (/(우회\s*적용)/.test(t)) { setVoiceMsg("음성 명령: 우회 적용"); applyRerouteSuggestion(); speakText("우회 경로를 적용합니다."); return; }
+    if (/(우회\s*무시)/.test(t)) { setVoiceMsg("음성 명령: 우회 무시"); dismissRerouteSuggestion(); speakText("우회 안내를 무시합니다."); return; }
+    if (/(자동\s*갱신\s*켜|자동\s*갱신\s*시작)/.test(t)) { setBoardAuto(true); setVoiceMsg("실시간 자동 갱신 ON"); speakText("실시간 자동 갱신을 켰습니다."); return; }
+    if (/(자동\s*갱신\s*꺼|자동\s*갱신\s*중지)/.test(t)) { setBoardAuto(false); setVoiceMsg("실시간 자동 갱신 OFF"); speakText("실시간 자동 갱신을 껐습니다."); return; }
+    if (/(읽어줘|안내해줘|요약해줘)/.test(t)) {
+      const cur = resultRef.current;
+      const rec = cur?.routes?.find((r) => r.id === cur?.recommendation?.recommended_id) || cur?.routes?.[0];
+      if (!rec) { setVoiceMsg("읽어줄 추천 경로가 없습니다."); speakText("읽어줄 추천 경로가 없습니다."); return; }
+      const msg = `추천 경로는 ${rec.total_time_min ?? '-'}분, 환승 ${rec.transfer_count ?? rec.transfers ?? 0}회입니다.`;
+      setVoiceMsg(msg); speakText(msg); return;
+    }
+
+    setVoiceMsg(`인식됨: ${t} (지원 명령: 강남에서 서울역, 경로 추천, 실시간 조회, 노선도/지도/옵션, 읽어줘)`);
+    speakText("명령을 이해하지 못했습니다. 출발지와 도착지를 말하거나 경로 추천이라고 말해 주세요.");
+  }
+
+  function stopVoiceRecognition() {
+    try { recognitionRef.current?.stop?.(); } catch {}
+    setVoiceListening(false);
+  }
+
+  function startVoiceRecognition() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setVoiceMsg("이 브라우저는 음성 인식을 지원하지 않습니다. Chrome 계열 + HTTPS 환경에서 사용해 주세요.");
+      return;
+    }
+    try {
+      const rec = new SR();
+      recognitionRef.current = rec;
+      rec.lang = 'ko-KR';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onstart = () => { setVoiceListening(true); setVoiceMsg("음성 인식 중... 말씀해 주세요."); };
+      rec.onerror = (e) => { setVoiceListening(false); setVoiceMsg(`음성 인식 오류: ${e?.error || 'unknown'}`); };
+      rec.onend = () => { setVoiceListening(false); };
+      rec.onresult = (e) => {
+        const text = e?.results?.[0]?.[0]?.transcript || "";
+        handleVoiceCommand(text);
+      };
+      rec.start();
+    } catch (e) {
+      setVoiceListening(false);
+      setVoiceMsg("음성 인식을 시작하지 못했습니다. 마이크 권한/HTTPS를 확인해 주세요.");
+    }
   }
 
   async function loadRealtimeBoard(manual=false) {
@@ -2982,6 +3072,20 @@ export default function App() {
                   <label className="checkline"><input type="checkbox" checked={autoApplyReroute} onChange={(e)=>setAutoApplyReroute(e.target.checked)} />우회 경로 자동 적용</label>
                   <label className="checkline"><input type="checkbox" checked={boardAuto} onChange={(e)=>setBoardAuto(e.target.checked)} />실시간 조회 30초 자동 갱신</label>
                 </div>
+              </div>
+            </div>
+
+            <div className="guide-card" style={{marginTop:12}}>
+              <h3 style={{marginTop:0}}>음성 인식 제어</h3>
+              <p className="note">마이크 권한을 허용한 뒤 음성 명령을 말해 주세요. (Chrome 계열 권장, HTTPS 환경에서 가장 안정적)</p>
+              <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:10}}>
+                <button type="button" className={voiceListening ? "primary" : "secondary"} style={{width:'auto'}} onClick={voiceListening ? stopVoiceRecognition : startVoiceRecognition}>{voiceListening ? '음성 인식 중지' : '음성 인식 시작'}</button>
+                <button type="button" className="secondary" onClick={() => speakText('NextPath 음성 안내입니다. 출발지와 도착지를 말하거나 경로 추천이라고 말해 주세요.')}>음성 안내 테스트</button>
+              </div>
+              {voiceText && <p className="note" style={{marginTop:10}}><strong>인식된 문장:</strong> {voiceText}</p>}
+              {voiceMsg && <p className="note" style={{marginTop:6}}><strong>상태:</strong> {voiceMsg}</p>}
+              <div className="note" style={{marginTop:10}}>
+                예시 명령: "강남에서 서울역", "출발지 강남", "도착지 서울역", "경로 추천", "실시간 조회", "노선도/지도/옵션", "읽어줘", "우회 적용"
               </div>
             </div>
 
