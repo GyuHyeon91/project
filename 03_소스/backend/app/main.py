@@ -19,6 +19,7 @@ from .clients import BusPositionClient, CandidateRouteError, ClientError, Conges
 from .config import key_status
 from .db import add_favorite, delete_favorite, list_favorites
 from .incidents import IncidentStore
+from .clients import SafetyAlertClient
 from .service import _load_graph, recommend
 
 incident_store = IncidentStore()
@@ -606,13 +607,13 @@ def weather_forecast(lat: float, lng: float, hours: int = 12):
 @app.get("/api/realtime/arrivals")
 def realtime_arrivals(station: str):
     client = SeoulArrivalClient()
+    now_iso = time.strftime('%Y-%m-%dT%H:%M:%S%z')
     if not client.enabled:
-        return {"enabled": False, "station": station, "arrivals": [], "message": "서울 열린데이터 인증키가 설정되지 않았습니다."}
+        return {"enabled": False, "station": station, "arrivals": [], "fetched_at": now_iso, "server_time": now_iso, "message": "서울 열린데이터포털 실시간 도착정보 키/권한이 설정되지 않았습니다."}
     try:
-        return {"enabled": True, "station": station, "arrivals": client.get_arrivals(station)}
+        return {"enabled": True, "station": station, "arrivals": client.get_arrivals(station), "fetched_at": now_iso, "server_time": now_iso}
     except ClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
-
 
 _positions_cache: dict = {"at": 0.0, "key": "", "data": None}
 
@@ -652,15 +653,103 @@ def realtime_positions(lines: str = "1,2,3,4,5,6,7,8,9"):
 @app.get("/api/realtime/bus-positions")
 def realtime_bus_positions(route: str, city_code: str = "11"):
     client = BusPositionClient()
+    now_iso = time.strftime('%Y-%m-%dT%H:%M:%S%z')
     if not client.enabled:
-        return {"enabled": False, "positions": [], "message": "공공데이터포털 서비스 키가 설정되지 않았습니다."}
+        return {"enabled": False, "positions": [], "fetched_at": now_iso, "server_time": now_iso, "message": "버스 실시간 위치 API 키/권한이 설정되지 않았습니다."}
     try:
-        return {"enabled": True, "positions": client.get_bus_positions(route, city_code)}
+        return {"enabled": True, "positions": client.get_bus_positions(route, city_code), "fetched_at": now_iso, "server_time": now_iso}
     except CandidateRouteError as exc:
-        return {"enabled": True, "positions": [], "candidates": exc.candidates, "message": str(exc)}
+        return {"enabled": True, "positions": [], "candidates": exc.candidates, "message": str(exc), "fetched_at": now_iso, "server_time": now_iso}
     except ClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
+
+@app.get("/api/realtime/board")
+def realtime_board(station: str = "", lines: str = "2", bus_route: str = "", city_code: str = "11"):
+    """실시간 시간 기준 조회 보드(지하철 도착/위치, 버스 위치). 실데이터만 반환."""
+    now_iso = time.strftime('%Y-%m-%dT%H:%M:%S%z')
+    board = {"server_time": now_iso, "fetched_at": now_iso, "station": station, "lines": lines, "bus_route": bus_route}
+
+    # arrivals
+    arr_client = SeoulArrivalClient()
+    if station:
+        if not arr_client.enabled:
+            board["arrivals"] = {"enabled": False, "station": station, "arrivals": [], "message": "서울 실시간 도착정보 키/권한이 설정되지 않았습니다."}
+        else:
+            try:
+                board["arrivals"] = {"enabled": True, "station": station, "arrivals": arr_client.get_arrivals(station)}
+            except ClientError as exc:
+                board["arrivals"] = {"enabled": False, "station": station, "arrivals": [], "message": str(exc)}
+    else:
+        board["arrivals"] = {"enabled": bool(arr_client.enabled), "station": "", "arrivals": [], "message": "조회할 역 이름을 입력하세요."}
+
+    # positions
+    pos_client = SeoulPositionClient()
+    if not pos_client.enabled:
+        board["positions"] = {"enabled": False, "positions": [], "message": "서울 실시간 열차 위치 키/권한이 설정되지 않았습니다."}
+    else:
+        positions=[]; errors=[]
+        for num in [s.strip() for s in lines.split(',') if s.strip()]:
+            try:
+                positions.extend(pos_client.get_positions(f"{num}호선"))
+            except ClientError as exc:
+                errors.append(str(exc))
+        board["positions"] = {"enabled": True if positions or not errors else False, "positions": positions[:120], "count": len(positions), "errors": errors, "message": (errors[0] if (errors and not positions) else None)}
+
+    # bus
+    bus_client = BusPositionClient()
+    if bus_route:
+        if not bus_client.enabled:
+            board["bus"] = {"enabled": False, "positions": [], "message": "버스 실시간 위치 API 키/권한이 설정되지 않았습니다."}
+        else:
+            try:
+                board["bus"] = {"enabled": True, "positions": bus_client.get_bus_positions(bus_route, city_code)}
+            except CandidateRouteError as exc:
+                board["bus"] = {"enabled": True, "positions": [], "candidates": exc.candidates, "message": str(exc)}
+            except ClientError as exc:
+                board["bus"] = {"enabled": False, "positions": [], "message": str(exc)}
+    else:
+        board["bus"] = {"enabled": bool(bus_client.enabled), "positions": [], "message": "조회할 버스 노선을 입력하세요."}
+
+    return board
+
+
+@app.get("/api/realtime/safety-alerts")
+def realtime_safety_alerts(region: str = "서울", size: int = 20):
+    """행정안전부 재난문자(안전안내문자) 실시간 조회. 실데이터만 반환."""
+    client = SafetyAlertClient()
+    now_iso = time.strftime('%Y-%m-%dT%H:%M:%S%z')
+    if not client.enabled:
+        return {
+            "enabled": False,
+            "alerts": [],
+            "region": region,
+            "fetched_at": now_iso,
+            "server_time": now_iso,
+            "message": "공공데이터포털 서비스 키(DATA_GO_KR_SERVICE_KEY)가 없어 안전안내문자를 조회할 수 없습니다.",
+            "source": "mois_disaster_msg",
+        }
+    try:
+        alerts = client.get_alerts(region=region, size=max(1, min(int(size), 50)))
+        return {
+            "enabled": True,
+            "alerts": alerts,
+            "count": len(alerts),
+            "region": region,
+            "fetched_at": now_iso,
+            "server_time": now_iso,
+            "source": "mois_disaster_msg",
+        }
+    except ClientError as exc:
+        return {
+            "enabled": False,
+            "alerts": [],
+            "region": region,
+            "fetched_at": now_iso,
+            "server_time": now_iso,
+            "message": str(exc),
+            "source": "mois_disaster_msg",
+        }
 
 def _parse_time_min(value: str | None) -> int:
     from datetime import datetime

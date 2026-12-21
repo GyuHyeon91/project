@@ -116,6 +116,16 @@ export default function App() {
   const [focusLoc, setFocusLoc] = useState(null);
   const [incidents, setIncidents] = useState([]);
   const [incidentSources, setIncidentSources] = useState(null);
+  const [boardStation, setBoardStation] = useState("강남");
+  const [boardLines, setBoardLines] = useState("2");
+  const [boardBusRoute, setBoardBusRoute] = useState("");
+  const [boardData, setBoardData] = useState(null);
+  const [boardLoading, setBoardLoading] = useState(false);
+  const [boardAuto, setBoardAuto] = useState(false);
+  const [boardMsg, setBoardMsg] = useState("");
+  const [safetyAlerts, setSafetyAlerts] = useState([]);
+  const [safetyMsg, setSafetyMsg] = useState("");
+  const [safetyUpdatedAt, setSafetyUpdatedAt] = useState("");
   const [alarmNotice, setAlarmNotice] = useState("");
   const [navMode, setNavMode] = useState(false);
   const [userPos, setUserPos] = useState(null);
@@ -154,6 +164,11 @@ export default function App() {
   const [showUnifiedLayer, setShowUnifiedLayer] = useState(true);
   const [indoorData, setIndoorData] = useState(null);
   const [mobileMode, setMobileMode] = useState(() => window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
+  const [uiScale, setUiScale] = useState(() => {
+    const v = Number(localStorage.getItem('np_ui_scale') || '100');
+    return [90,100,110,120].includes(v) ? v : 100;
+  });
+  useEffect(() => { localStorage.setItem('np_ui_scale', String(uiScale)); }, [uiScale]);
   const [mapCongPoints, setMapCongPoints] = useState([]);
   const [congSegments, setCongSegments] = useState([]);
   const [mapLayerMsg, setMapLayerMsg] = useState("");
@@ -546,6 +561,66 @@ export default function App() {
     const data = await loadJson("/api/favorites").catch(() => ({ favorites: [] }));
     setFavorites(data.favorites || []);
   }
+
+  async function loadRealtimeBoard(manual=false) {
+    if (manual) setBoardMsg("");
+    setBoardLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (boardStation.trim()) params.set('station', boardStation.trim());
+      if (boardLines.trim()) params.set('lines', boardLines.trim());
+      if (boardBusRoute.trim()) params.set('bus_route', boardBusRoute.trim());
+      const data = await loadJson(`/api/realtime/board?${params.toString()}`);
+      setBoardData(data);
+      const arr = data?.arrivals?.arrivals || [];
+      const soon = arr.filter((a) => Number(a.arrival_sec) > 0 && Number(a.arrival_sec) <= 120);
+      if (soon.length) {
+        const msg = `${data?.arrivals?.station || boardStation} 도착 임박: ` + soon.slice(0,2).map((a)=>`${a.line} ${a.destination || ''} ${Math.round(Number(a.arrival_sec)/60)}분`).join(', ');
+        setBoardMsg(msg);
+        if (manual && "Notification" in window) {
+          try {
+            if (Notification.permission === 'granted') new Notification('NextPath 실시간 도착 알림', { body: msg });
+            else if (Notification.permission !== 'denied') {
+              const perm = await Notification.requestPermission();
+              if (perm === 'granted') new Notification('NextPath 실시간 도착 알림', { body: msg });
+            }
+          } catch {}
+        }
+      } else if (manual) {
+        setBoardMsg('조회 완료: 현재 2분 내 도착 임박 열차는 없습니다.');
+      }
+    } catch (e) {
+      setBoardMsg(e.message || '실시간 조회에 실패했습니다.');
+    } finally {
+      setBoardLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!boardAuto) return;
+    loadRealtimeBoard(false);
+    const t = setInterval(() => loadRealtimeBoard(false), 30000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardAuto, boardStation, boardLines, boardBusRoute]);
+
+  async function loadSafetyAlerts() {
+    try {
+      const data = await loadJson(`/api/realtime/safety-alerts?region=${encodeURIComponent('서울')}&size=10`);
+      setSafetyAlerts(Array.isArray(data.alerts) ? data.alerts : []);
+      setSafetyUpdatedAt(data.fetched_at || data.server_time || '');
+      setSafetyMsg(data.message || (data.enabled ? '' : '안전안내문자 조회 상태를 확인할 수 없습니다.'));
+    } catch (e) {
+      setSafetyMsg(e.message || '안전안내문자 조회 실패');
+    }
+  }
+
+  useEffect(() => {
+    loadSafetyAlerts();
+    const t = setInterval(loadSafetyAlerts, 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function loadStops(kind) {
     const center = stationDetails[selectedStation] || stationDetails[originStation] || { lat: 37.4979, lng: 127.0276 };
@@ -1247,7 +1322,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app shell-v2 ${mobileMode ? "mobile-mode" : ""}`}>
+    <div className={`app shell-v2 ${mobileMode ? "mobile-mode" : ""}`} style={{ fontSize: `${uiScale}%` }}>
       {showGuide && (
         <div className="guide-overlay" role="dialog" aria-modal="true" aria-label="NextPath 사용 안내">
           <div className="guide-modal">
@@ -1371,6 +1446,13 @@ export default function App() {
           {health && (
             <div style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
             <button type="button" className="secondary" onClick={() => setMobileMode(v=>!v)}>{mobileMode ? "데스크톱 모드" : "모바일 모드"}</button>
+
+          <div className="ui-scale-controls" aria-label="화면 크기 조절">
+            <span className="ui-scale-label">글자/화면</span>
+            <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.max(90, v - 10))}>A-</button>
+            <span className="ui-scale-value">{uiScale}%</span>
+            <button type="button" className="secondary" onClick={() => setUiScale((v) => Math.min(130, v + 10))}>A+</button>
+          </div>
             <p className="data-badge">
               {health.graph_is_sample ? "샘플 네트워크" : `실제 노선 데이터 ${health.graph_stations}개 역`}
             </p>
@@ -1494,6 +1576,83 @@ export default function App() {
             </section>
 
             
+
+            <section className="card" style={{marginTop:0}}>
+              <div className="alarm3d-head">
+                <div>
+                  <p className="eyebrow">SAFETY ALERTS</p>
+                  <h2 style={{margin:'4px 0 6px'}}>실시간 안전 안내문자</h2>
+                  <p className="note" style={{margin:0}}>행정안전부 재난문자(공공데이터) 실시간 조회 결과를 표시합니다. {safetyUpdatedAt ? `갱신: ${new Date(safetyUpdatedAt).toLocaleString()}` : ''}</p>
+                </div>
+                <button type="button" className="secondary" onClick={loadSafetyAlerts}>새로고침</button>
+              </div>
+              {safetyMsg && <p className="note" style={{marginTop:10}}>{safetyMsg}</p>}
+              <div className="alarm-3d-list">
+                {safetyAlerts.length === 0 ? (
+                  <div className="alarm-empty-3d"><strong>표시할 안전 안내문자가 없습니다.</strong><span className="note">지역/시간 조건에 맞는 실데이터가 없거나 API 권한/응답 상태를 확인해야 합니다.</span></div>
+                ) : safetyAlerts.slice(0,6).map((a, idx) => (
+                  <div key={a.id || idx} className="alarm-item-3d level-warning">
+                    <div className="alarm-item-rail"><span className="alarm-item-dot" />{idx < Math.min(safetyAlerts.length,6)-1 && <span className="alarm-item-line" />}</div>
+                    <div className="alarm-item-body">
+                      <div className="alarm-item-top"><strong>{a.location || '안전 안내'}</strong><span className="alarm-item-time">{a.created_at || ''}</span></div>
+                      <p>{a.message}</p>
+                      <div className="alarm-item-meta"><span className="alarm-chip">재난문자</span>{a.step ? <span className="alarm-chip muted">{a.step}</span> : null}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="card" style={{marginTop:0}}>
+              <div className="alarm3d-head">
+                <div>
+                  <p className="eyebrow">REALTIME BOARD</p>
+                  <h2 style={{margin:'4px 0 6px'}}>실시간 도착/위치 조회</h2>
+                  <p className="note" style={{margin:0}}>현재 서버 시간 기준으로 지하철 도착·열차 위치·버스 위치를 조회합니다. {boardData?.server_time ? `서버 시간: ${new Date(boardData.server_time).toLocaleString()}` : ''}</p>
+                </div>
+                <label className="checkline"><input type="checkbox" checked={boardAuto} onChange={(e)=>setBoardAuto(e.target.checked)} />30초 자동 갱신</label>
+              </div>
+              <div className="grid2" style={{marginTop:12}}>
+                <label>지하철 역<input value={boardStation} onChange={(e)=>setBoardStation(e.target.value)} placeholder="예: 강남" /></label>
+                <label>호선(쉼표 구분)<input value={boardLines} onChange={(e)=>setBoardLines(e.target.value)} placeholder="예: 2,4" /></label>
+              </div>
+              <div className="grid2">
+                <label>버스 노선(선택)<input value={boardBusRoute} onChange={(e)=>setBoardBusRoute(e.target.value)} placeholder="예: 146" /></label>
+                <div style={{display:'flex',alignItems:'end'}}><button type="button" className="primary" onClick={()=>loadRealtimeBoard(true)} disabled={boardLoading}>{boardLoading ? '조회 중...' : '실시간 조회'}</button></div>
+              </div>
+              {boardMsg && <p className="note" style={{marginTop:8}}>{boardMsg}</p>}
+              <div className="grid2" style={{marginTop:12}}>
+                <div className="guide-card">
+                  <h3 style={{marginTop:0}}>지하철 도착 정보</h3>
+                  {boardData?.arrivals?.enabled ? (
+                    (boardData.arrivals.arrivals||[]).length ? (
+                      <div style={{display:'grid',gap:8}}>
+                        {(boardData.arrivals.arrivals||[]).slice(0,6).map((a,i)=>(
+                          <div key={i} style={{border:'1px solid #e5eaf2',borderRadius:10,padding:'8px 10px'}}>
+                            <strong>{a.line || '노선'}</strong> {a.destination ? `→ ${a.destination}` : ''} <span className="note">{a.arrival_sec ? `${Math.max(0,Math.round(a.arrival_sec/60))}분 후` : (a.arrival_msg || '시간 정보 없음')}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <p className="note">도착 정보가 없습니다(실시간 응답 없음/권한 확인 필요).</p>
+                  ) : <p className="note">{boardData?.arrivals?.message || '역을 입력하고 실시간 조회를 눌러주세요.'}</p>}
+                </div>
+                <div className="guide-card">
+                  <h3 style={{marginTop:0}}>버스/열차 위치</h3>
+                  <p className="note" style={{marginTop:0}}>열차 위치: {boardData?.positions?.enabled ? `${boardData.positions.count ?? (boardData.positions.positions||[]).length}건` : (boardData?.positions?.message || '미조회')}</p>
+                  {boardData?.bus?.enabled ? (
+                    (boardData.bus.positions||[]).length ? (
+                      <div style={{display:'grid',gap:8}}>
+                        {(boardData.bus.positions||[]).slice(0,5).map((b,i)=>(
+                          <div key={i} style={{border:'1px solid #e5eaf2',borderRadius:10,padding:'8px 10px'}}>
+                            <strong>{b.route_name || b.route_id || '버스'}</strong> <span className="note">{b.plate_no || ''} {b.remain_sec ? `약 ${Math.round(b.remain_sec/60)}분` : ''}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <p className="note">{boardData?.bus?.message || '버스 위치 데이터가 없습니다.'}</p>
+                  ) : <p className="note">{boardData?.bus?.message || '버스 노선을 입력하면 조회합니다.'}</p>}
+                </div>
+              </div>
+            </section>
 
             <div className="dashboard-grid bento-main"><div className="dash-side panel-form">
 <section className="card">

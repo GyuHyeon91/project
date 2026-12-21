@@ -1268,7 +1268,25 @@ button:hover { transform: translateY(-1px); }
 .guide-check{display:flex;align-items:center;gap:8px;color:#4f6785;font-size:14px;}
 .guide-actions{display:flex;gap:10px;}
 @media (max-width: 980px){.guide-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
-@media (max-width: 640px){.guide-modal{padding:20px;border-radius:22px;}.guide-head h2{font-size:24px;}.guide-grid{grid-template-columns:1fr;}.guide-foot{flex-direction:column;align-items:flex-start;}.guide-actions{width:100%;}.guide-actions button{flex:1;}}
+@media (max-width: 640px){
+  .guide-overlay{padding:12px; align-items:flex-start; overflow-y:auto;}
+  .guide-modal{padding:18px;border-radius:20px; width:100%; max-width:100% !important; max-height:calc(100dvh - 24px); overflow:auto; margin:0;}
+  .guide-head{gap:10px;}
+  .guide-head h2{font-size:22px; line-height:1.3;}
+  .guide-sub{font-size:13px; line-height:1.6;}
+  .guide-grid{grid-template-columns:1fr !important;}
+  .guide-card{padding:14px;}
+  .guide-foot{flex-direction:column;align-items:flex-start;}
+  .guide-actions{width:100%; flex-direction:column;}
+  .guide-actions button{flex:1; width:100%;}
+}
+
+.ui-scale-controls{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.ui-scale-controls .secondary{padding:8px 10px;margin:0;min-width:44px;}
+.ui-scale-label{font-size:12px;color:#567096;font-weight:700;}
+.ui-scale-value{min-width:48px;text-align:center;font-size:13px;font-weight:800;color:#163a63;}
+.guide-modal{font-size:1em;}
+.guide-modal h2,.guide-modal h3,.guide-modal p,.guide-modal span,.guide-modal button,.guide-modal label{line-height:1.4;}
 
 /* ===== Mobile layout fixes ===== */
 .card, .route-card, .guide-card, .alarm-item-body, .weather-point, .hero3d-card { min-width: 0; }

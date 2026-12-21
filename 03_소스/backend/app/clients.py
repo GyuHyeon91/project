@@ -289,6 +289,66 @@ class TMAPDrivingClient(BaseClient):
         }
 
 
+class SafetyAlertClient(BaseClient):
+    """행정안전부 재난문자방송 발령현황(공공데이터포털) 실데이터 조회."""
+
+    BASE = "https://apis.data.go.kr/1741000/DisasterMsg3/getDisasterMsg1List"
+
+    def __init__(self, service_key: str = "", transport=None):
+        super().__init__(transport)
+        self.service_key = _normalize_data_go_key(service_key or config.get("DATA_GO_KR_SERVICE_KEY"))
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.service_key)
+
+    def get_alerts(self, region: str = "", page: int = 1, size: int = 20) -> list[dict]:
+        if not self.enabled:
+            raise ClientError("공공데이터포털 서비스 키(DATA_GO_KR_SERVICE_KEY)가 없습니다.")
+        params = {
+            "serviceKey": self.service_key,
+            "pageNo": page,
+            "numOfRows": size,
+            "type": "json",
+        }
+        url = self.BASE + "?" + urllib.parse.urlencode(params)
+        data = self._request_json("GET", url)
+        # 응답 구조 방어적 파싱
+        root = data.get("DisasterMsg") or data.get("response") or data
+        rows = []
+        if isinstance(root, list):
+            # 일부 응답: [ {head...}, {row:[...]} ]
+            for item in root:
+                if isinstance(item, dict) and isinstance(item.get("row"), list):
+                    rows = item.get("row")
+        elif isinstance(root, dict):
+            body = root.get("body") or root
+            items = body.get("items") or body.get("row") or []
+            if isinstance(items, dict):
+                items = items.get("item") or items.get("row") or []
+            rows = items if isinstance(items, list) else [items]
+        alerts = []
+        region_q = str(region or "").strip()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            location = str(row.get("location_name") or row.get("rcv_area_nm") or row.get("locationName") or "").strip()
+            if region_q and region_q not in location:
+                continue
+            msg = str(row.get("msg") or row.get("msg_cn") or row.get("message") or "").strip()
+            if not msg:
+                continue
+            alerts.append({
+                "id": str(row.get("sn") or row.get("md101_sn") or row.get("id") or ""),
+                "created_at": row.get("create_date") or row.get("crt_dt") or row.get("created_at"),
+                "location": location,
+                "message": msg,
+                "step": row.get("emergency_step") or row.get("step"),
+                "source": "mois_disaster_msg",
+            })
+        return alerts
+
+
 class BusPositionClient(BaseClient):
     """버스 실시간 위치 조회.
 
