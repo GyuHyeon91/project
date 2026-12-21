@@ -1330,7 +1330,7 @@ export default function App() {
               <div>
                 <p className="eyebrow">WELCOME TO NEXTPATH</p>
                 <h2>NextPath 사용 안내</h2>
-                <p className="guide-sub">단순 지도 앱이 아니라, 실시간 데이터와 경로 계산을 결합해 이동 경로를 추천·재안내하는 NextPath의 핵심 기능을 안내합니다.</p>
+                <p className="guide-sub">NextPath는 이동 중 갑자기 발생할 수 있는 사고·지연·통제·기상 변수에 대비해, 실시간 데이터를 바탕으로 <strong>빠른 대체 경로를 안내</strong>하는 서비스입니다.</p>
               </div>
               <button type="button" className="guide-close" onClick={() => closeGuide(false)} aria-label="닫기">×</button>
             </div>
@@ -1338,13 +1338,13 @@ export default function App() {
             <div className="guide-grid">
               <section className="guide-card">
                 <div className="guide-step">1</div>
-                <h3>경로 추천 (핵심)</h3>
-                <p>출발지/도착지(역·장소)와 도착 희망 시각을 입력하면 <strong>예상 소요시간, 환승 횟수, 도보 거리, 날씨/혼잡 반영 점수</strong>를 기준으로 후보 경로를 비교하고 추천 경로를 제시합니다.</p>
+                <h3>빠른 대체 경로 안내 (핵심)</h3>
+                <p>이동 중 사고·지연·통제·운행 중단·기상 악화 같은 변수가 생기면, 현재 경로 영향을 확인하고 <strong>우회 가능한 대체 경로를 빠르게 다시 추천</strong>합니다.</p>
               </section>
               <section className="guide-card">
                 <div className="guide-step">2</div>
-                <h3>추천 이유/주의사항 안내</h3>
-                <p>추천 결과에서 <strong>왜 이 경로가 추천됐는지</strong>, 환승·도보·혼잡·기상 주의사항, 사용한 데이터 출처/상태를 함께 확인할 수 있습니다. (추천 경로 안내 팝업 제공)</p>
+                <h3>기본 경로 추천</h3>
+                <p>출발지/도착지와 도착 희망 시각을 입력하면 <strong>소요시간·환승·도보·날씨/혼잡 반영 점수</strong>를 비교해 추천 경로와 이유/주의사항/출처를 안내합니다.</p>
               </section>
               <section className="guide-card">
                 <div className="guide-step">3</div>
