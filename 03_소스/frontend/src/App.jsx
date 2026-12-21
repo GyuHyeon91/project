@@ -1783,7 +1783,7 @@ export default function App() {
               <div className="steps">
                 <span><b>1</b> 출발지</span>
                 <span><b>2</b> 도착지</span>
-                <span><b>3</b> 도착 시각</span>
+                <span><b>3</b> 도착 마감 시각</span>
                 <span><b>4</b> 경로 추천</span>
               </div>
               <label>
@@ -1866,7 +1866,7 @@ export default function App() {
 
               <div className="grid2">
                 <label>
-                  도착 마감 시간
+                  도착 마감 시각 (도착 희망 시간)
                   <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
                 </label>
                 <label>
