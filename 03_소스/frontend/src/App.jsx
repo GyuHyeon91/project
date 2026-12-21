@@ -138,6 +138,10 @@ export default function App() {
   const lastAutoRerouteAtRef = useRef(0);
   const autoApplyRef = useRef(true);
   useEffect(() => { autoApplyRef.current = autoApplyReroute; }, [autoApplyReroute]);
+  useEffect(() => { if (followMe) setNavMode(true); }, [followMe]);
+  useEffect(() => {
+    if (followMe && userPos) setFocusLoc({ lat: userPos.lat, lng: userPos.lng, ts: Date.now() });
+  }, [followMe, userPos?.lat, userPos?.lng, userPos?.ts]);
   const watchIdRef = useRef(null);
   const wsRef = useRef(null);
   const resultRef = useRef(null);
@@ -191,6 +195,7 @@ export default function App() {
     }
   }
   const [mapCongPoints, setMapCongPoints] = useState([]);
+  const [followMe, setFollowMe] = useState(false);
   const [congSegments, setCongSegments] = useState([]);
   const [mapLayerMsg, setMapLayerMsg] = useState("");
   const [showStations, setShowStations] = useState(true);
@@ -1763,6 +1768,7 @@ export default function App() {
                 </div>
                 <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
                   <button type="button" className={navMode ? "secondary active-btn" : "secondary"} onClick={()=>setNavMode(v=>!v)}>{navMode ? '이동 중 안내 끄기' : '이동 중 안내 켜기'}</button>
+                  <button type="button" className={followMe ? "secondary active-btn" : "secondary"} onClick={()=>setFollowMe(v=>!v)}>{followMe ? '3D 내 위치 따라가기 끄기' : '3D 내 위치 따라가기'}</button>
                   <label className="checkline"><input type="checkbox" checked={autoApplyReroute} onChange={(e)=>setAutoApplyReroute(e.target.checked)} />자동 우회 적용</label>
                 </div>
               </div>
